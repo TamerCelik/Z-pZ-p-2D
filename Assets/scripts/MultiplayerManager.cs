@@ -725,19 +725,19 @@ public class MultiplayerManager : MonoBehaviour
                             opponentRocketTimer = Mathf.Max(opponentRocketTimer, 3.0f);
                             GameAudioManager.PlayRocketSabotageAlarm();
                         }
-                        PlayOpponentPickupSfx(1.32f, 0.62f);
+                        GameAudioManager.PlayRocketLaunch(0.65f);
                     }
                     else if (pu.powerUpType == PowerUpType.Shield)
                     {
                         OpponentShield = true;
                         botShieldTimer = 12f;
-                        PlayOpponentPickupSfx(1.18f, 0.52f);
+                        GameAudioManager.PlayShieldPickup(0.65f);
                     }
                     else if (pu.powerUpType == PowerUpType.SuperFeet)
                     {
                         OpponentSuperFeet = true;
                         botSuperFeetTimer = 12f;
-                        PlayOpponentPickupSfx(1.26f, 0.56f);
+                        GameAudioManager.PlaySuperFeetPickup(0.65f);
                     }
                 }
                 else if (kv.Value.GetComponent<HealthPickup>() != null)
@@ -792,6 +792,7 @@ public class MultiplayerManager : MonoBehaviour
         {
             OpponentShield = false;
             botShieldTimer = 0f;
+            GameAudioManager.PlayShieldBreak(0.68f);
             return;
         }
 
@@ -877,10 +878,16 @@ public class MultiplayerManager : MonoBehaviour
     {
         if (!inActiveDuel || duelFinished) return;
         if (Time.unscaledTime - lastOpponentJumpSfxTime < 0.09f) return;
+        lastOpponentJumpSfxTime = Time.unscaledTime;
+
+        if (isSuperJump)
+        {
+            GameAudioManager.PlaySuperJumpBoing(0.62f);
+        }
+
         EnsureDuelSfxReady();
         if (duelJumpClip == null || duelSfxSource == null) return;
 
-        lastOpponentJumpSfxTime = Time.unscaledTime;
         duelSfxSource.pitch = isSuperJump ? 1.24f : 1.08f;
         float vol = duelJumpVolume * (isSuperJump ? 0.62f : 0.48f);
         duelSfxSource.PlayOneShot(duelJumpClip, vol);
@@ -2621,9 +2628,10 @@ public class MultiplayerManager : MonoBehaviour
 
             if (nextOppAlive)
             {
-                if (!prevOppRocket && rkt) PlayOpponentPickupSfx(1.32f, 0.62f);
-                else if (!prevOppSuperFeet && sf) PlayOpponentPickupSfx(1.26f, 0.56f);
-                else if (!prevOppShield && sh) PlayOpponentPickupSfx(1.18f, 0.52f);
+                if (!prevOppRocket && rkt) GameAudioManager.PlayRocketLaunch(0.65f);
+                if (!prevOppSuperFeet && sf) GameAudioManager.PlaySuperFeetPickup(0.65f);
+                if (!prevOppShield && sh) GameAudioManager.PlayShieldPickup(0.65f);
+                else if (prevOppShield && !sh) GameAudioManager.PlayShieldBreak(0.62f);
             }
         }
 
@@ -2643,6 +2651,7 @@ public class MultiplayerManager : MonoBehaviour
         else if (prevPlat < 0 && platIdx >= 0 && !rkt)
         {
             botVisualStretch = new Vector2(1.14f, 0.88f);
+            GameAudioManager.PlayLandSoft(0.55f);
         }
 
         remotePacketPlatIdx = platIdx;
@@ -2916,6 +2925,7 @@ public class MultiplayerManager : MonoBehaviour
             if (!botWasGrounded && botRb.linearVelocity.y <= 0.15f)
             {
                 botVisualStretch = new Vector2(1.14f, 0.88f);
+                GameAudioManager.PlayLandSoft(0.55f);
                 // Aynı platforma geri düştüyse başarısız deneme sayacını artır ki aynı hatayı tekrarlamasın!
                 if (standingPlat != null && standingPlat == botLastAttemptFromPlat)
                 {
@@ -3403,6 +3413,7 @@ public class MultiplayerManager : MonoBehaviour
             {
                 OpponentShield = false;
                 botShieldTimer = 0f;
+                GameAudioManager.PlayShieldBreak(0.68f);
             }
             else
             {

@@ -243,11 +243,11 @@ public class GameAudioManager : MonoBehaviour
             HookAllSceneButtons();
         }
 
-        // SampleScene'de evre (Akşam / Gece / Uzay) geçiş melodilerini sıfır-GC ile izle
+        // SampleScene'de evre (Akşam / Gece / Uzay) geçiş melodilerini sıfır-GC ile izle (Düello izleyici modu dahil!)
         string sceneName = SceneManager.GetActiveScene().name;
         if (sceneName == "SampleScene")
         {
-            float score = GameManager.currentScore;
+            float score = GetActiveMatchScore();
             float effectiveScore = (cachedSkyCycle != null && cachedSkyCycle.useContinuousLoop && cachedSkyCycle.cycleLength > 100f)
                 ? (score % cachedSkyCycle.cycleLength)
                 : score;
@@ -329,6 +329,16 @@ public class GameAudioManager : MonoBehaviour
         }
     }
 
+    private static float GetActiveMatchScore()
+    {
+        float localScore = GameManager.currentScore;
+        if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
+        {
+            return Mathf.Max(localScore, MultiplayerManager.Instance.OpponentScore);
+        }
+        return localScore;
+    }
+
     private AudioClip GetDesiredOverrideClip(string sceneName)
     {
         if (sceneName == "MenuScene")
@@ -337,7 +347,7 @@ public class GameAudioManager : MonoBehaviour
         }
         if (sceneName == "SampleScene")
         {
-            float score = GameManager.currentScore;
+            float score = GetActiveMatchScore();
             if (score >= 3000f && bgmStage3000Clip != null)
             {
                 return bgmStage3000Clip;
@@ -380,24 +390,24 @@ public class GameAudioManager : MonoBehaviour
         m.PlayClip(m.sfxButtonClick, 0.34f, UnityEngine.Random.Range(0.96f, 1.06f));
     }
 
-    public static void PlayLandSoft()
+    public static void PlayLandSoft(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        if (Time.unscaledTime - m.lastLandTime < 0.11f) return;
+        if (Time.unscaledTime - m.lastLandTime < 0.08f) return;
         m.lastLandTime = Time.unscaledTime;
-        m.PlayClip(m.sfxLandSoft, 0.24f, UnityEngine.Random.Range(0.92f, 1.08f));
+        m.PlayClip(m.sfxLandSoft, 0.24f * volumeScale, UnityEngine.Random.Range(0.92f, 1.08f));
     }
 
-    public static void PlaySuperJumpBoing()
+    public static void PlaySuperJumpBoing(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        m.PlayClip(m.sfxSuperJumpBoing, 0.48f, UnityEngine.Random.Range(0.97f, 1.05f));
+        m.PlayClip(m.sfxSuperJumpBoing, 0.48f * volumeScale, UnityEngine.Random.Range(0.97f, 1.05f));
     }
 
-    public static void PlayRocketLaunch()
+    public static void PlayRocketLaunch(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        m.PlayClip(m.sfxRocketLaunch, 0.54f, 1.0f);
+        m.PlayClip(m.sfxRocketLaunch, 0.54f * volumeScale, 1.0f);
     }
 
     public static void PlayRocketSabotageAlarm()
@@ -406,22 +416,22 @@ public class GameAudioManager : MonoBehaviour
         m.PlayClip(m.sfxRocketAlarm, 0.56f, 1.0f);
     }
 
-    public static void PlayShieldPickup()
+    public static void PlayShieldPickup(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        m.PlayClip(m.sfxShieldPickup, 0.46f, 1.0f);
+        m.PlayClip(m.sfxShieldPickup, 0.46f * volumeScale, 1.0f);
     }
 
-    public static void PlayShieldBreak()
+    public static void PlayShieldBreak(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        m.PlayClip(m.sfxShieldBreak, 0.58f, 1.0f);
+        m.PlayClip(m.sfxShieldBreak, 0.58f * volumeScale, 1.0f);
     }
 
-    public static void PlaySuperFeetPickup()
+    public static void PlaySuperFeetPickup(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        m.PlayClip(m.sfxSuperFeetPickup, 0.48f, 1.0f);
+        m.PlayClip(m.sfxSuperFeetPickup, 0.48f * volumeScale, 1.0f);
     }
 
     public static void PlayMeteorWarning()
