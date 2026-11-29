@@ -289,11 +289,24 @@ public class SpaceMeteorSpawner : MonoBehaviour
 /// </summary>
 public class SpaceMeteorProjectile : MonoBehaviour
 {
+    private static readonly System.Collections.Generic.List<SpaceMeteorProjectile> activeMeteors = new System.Collections.Generic.List<SpaceMeteorProjectile>(8);
+    public static System.Collections.Generic.IReadOnlyList<SpaceMeteorProjectile> ActiveMeteors => activeMeteors;
+
     private Vector2 velocity;
     private float destroyY = -6.5f;
     private Transform flameTrail;
     private float spinSpeed;
     private bool hitTriggered = false;
+
+    private void OnEnable()
+    {
+        if (!activeMeteors.Contains(this)) activeMeteors.Add(this);
+    }
+
+    private void OnDisable()
+    {
+        activeMeteors.Remove(this);
+    }
 
     public void Configure(Vector2 vel, float minY, Transform trail)
     {

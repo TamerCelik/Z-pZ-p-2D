@@ -32,19 +32,63 @@ public class PlatformMovement : MonoBehaviour
     /// </summary>
     public int PlatformIndex { get; private set; } = -1;
 
+    private static readonly System.Collections.Generic.List<PlatformMovement> activePlatforms = new System.Collections.Generic.List<PlatformMovement>(24);
+    private static readonly System.Collections.Generic.Dictionary<int, PlatformMovement> duelPlatformByIndex = new System.Collections.Generic.Dictionary<int, PlatformMovement>(32);
+
+    public static System.Collections.Generic.IReadOnlyList<PlatformMovement> ActivePlatforms => activePlatforms;
+
+    public static PlatformMovement TryGetByIndex(int index)
+    {
+        if (index < 0) return null;
+        if (duelPlatformByIndex.TryGetValue(index, out PlatformMovement p) && p != null)
+        {
+            return p;
+        }
+        return null;
+    }
+
     private bool useDeterministicDuelClock = false;
 
     public void SetPlatformIndex(int index)
     {
+        if (PlatformIndex >= 0 && duelPlatformByIndex.TryGetValue(PlatformIndex, out PlatformMovement old) && old == this)
+        {
+            duelPlatformByIndex.Remove(PlatformIndex);
+        }
         PlatformIndex = index;
+        if (index >= 0 && isActiveAndEnabled)
+        {
+            duelPlatformByIndex[index] = this;
+        }
     }
 
     public void AssignDuelDeterministicData(int index, float phaseOffset)
     {
-        PlatformIndex = index;
+        SetPlatformIndex(index);
         randomOffset = phaseOffset;
         useDeterministicDuelClock = true;
         screenLimit = 1.55f;
+    }
+
+    void OnEnable()
+    {
+        if (!activePlatforms.Contains(this))
+        {
+            activePlatforms.Add(this);
+        }
+        if (PlatformIndex >= 0)
+        {
+            duelPlatformByIndex[PlatformIndex] = this;
+        }
+    }
+
+    void OnDisable()
+    {
+        activePlatforms.Remove(this);
+        if (PlatformIndex >= 0 && duelPlatformByIndex.TryGetValue(PlatformIndex, out PlatformMovement cur) && cur == this)
+        {
+            duelPlatformByIndex.Remove(PlatformIndex);
+        }
     }
 
     void Awake()
