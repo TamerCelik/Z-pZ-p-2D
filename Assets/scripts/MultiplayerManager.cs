@@ -49,6 +49,7 @@ public class MultiplayerManager : MonoBehaviour
         public bool sf;
         public bool sh;
         public bool jmp;
+        public bool pz;
         public string nm;
         public string ch;
         public int sd;
@@ -139,6 +140,7 @@ public class MultiplayerManager : MonoBehaviour
     public static bool IsDuelActive => Instance != null && Instance.inActiveDuel;
     public static bool IsSpectating => Instance != null && Instance.inActiveDuel && Instance.localEliminated && !Instance.duelFinished;
     public static bool IsOpponentRocketSabotageActive => Instance != null && Instance.inActiveDuel && Instance.opponentRocketTimer > 0f;
+    public static bool IsOpponentPaused => Instance != null && Instance.inActiveDuel && !Instance.IsBotMatch && Instance.opponentPaused && Instance.OpponentAlive && !Instance.duelFinished;
     public static float DuelMatchElapsedTime { get; private set; }
 
     public string CurrentRoomCode { get; private set; } = string.Empty;
@@ -159,6 +161,8 @@ public class MultiplayerManager : MonoBehaviour
     private bool inActiveDuel;
     private bool localEliminated;
     private bool duelFinished;
+    private bool localPaused;
+    private bool opponentPaused;
     private bool rewardGranted;
     private bool pendingLocalRocketTrigger;
     private float opponentRocketTimer;
@@ -273,6 +277,14 @@ public class MultiplayerManager : MonoBehaviour
     private int lastOverheadHp = int.MinValue;
     private string lastOverheadRawName = null;
     private string lastOverheadUpperName = "RAKİP";
+    private AudioSource duelSfxSource;
+    private AudioClip duelDamageClip;
+    private float duelDamageVolume = 1f;
+    private AudioClip duelJumpClip;
+    private float duelJumpVolume = 1f;
+    private AudioClip duelPickupClip;
+    private float lastOpponentHurtSfxTime = -10f;
+    private float lastOpponentJumpSfxTime = -10f;
 
     // İki oyuncu arası ortak deterministik item senkronizasyonu (bir oyuncu alınca diğerinden anında silinir)
     private readonly HashSet<int> collectedDuelItemIds = new HashSet<int>();
@@ -325,6 +337,9 @@ public class MultiplayerManager : MonoBehaviour
     private TextMeshProUGUI sabotageBannerText;
     private GameObject spectatorOverlayObj;
     private TextMeshProUGUI spectatorInfoText;
+    private GameObject opponentPauseOverlayObj;
+    private TextMeshProUGUI opponentPauseInfoText;
+    private string lastOppPauseShownName;
     private GameObject duelResultModalObj;
     private TextMeshProUGUI duelResultTitleText;
     private TextMeshProUGUI duelResultSummaryText;
@@ -489,11 +504,79 @@ public class MultiplayerManager : MonoBehaviour
                 syncPollingTimer = wsLive ? 3.5f : 0.10f;
                 StartCoroutine(SyncMatchStateRoutine());
             }
+
+            RefreshEffectiveDuelPauseState();
         }
 
         UpdateOpponentAvatarVisuals(dt);
         UpdateDuelHudTexts();
         CheckDuelCompletion();
+    }
+
+    public void NotifyLocalPauseChanged(bool paused)
+    {
+        if (!inActiveDuel || duelFinished) return;
+
+        localPaused = paused && !localEliminated;
+        if (!localPaused)
+        {
+            // Duraklatmadan çıkarken saat farkı filtresini sıfırla ki karakter sıçramasın!
+            remoteHasClockOffset = false;
+        }
+
+        RefreshEffectiveDuelPauseState();
+
+        if (!IsBotMatch && !string.IsNullOrEmpty(CurrentRoomCode))
+        {
+            wsBroadcastTimer = 0f;
+            SendGameplayWsBroadcast();
+        }
+    }
+
+    private void RefreshEffectiveDuelPauseState()
+    {
+        if (!inActiveDuel) return;
+
+        if (duelFinished)
+        {
+            localPaused = false;
+            opponentPaused = false;
+            if (opponentPauseOverlayObj != null && opponentPauseOverlayObj.activeSelf)
+                opponentPauseOverlayObj.SetActive(false);
+            return;
+        }
+
+        bool oppHold = !IsBotMatch && opponentPaused && OpponentAlive;
+        // Güvenlik kilidi: Rakip duraklatmadayken interneti kopar / oyundan düşerse (>4.5 sn paket gelmezse) oyunu otomatik aç!
+        if (oppHold && lastWsPacketReceivedTime > 0f && (Time.unscaledTime - lastWsPacketReceivedTime) > 4.5f)
+        {
+            opponentPaused = false;
+            oppHold = false;
+            remoteHasClockOffset = false;
+        }
+
+        bool showRemotePauseCard = oppHold && !localPaused;
+        if (opponentPauseOverlayObj != null && opponentPauseOverlayObj.activeSelf != showRemotePauseCard)
+        {
+            if (showRemotePauseCard) opponentPauseOverlayObj.transform.SetAsLastSibling();
+            opponentPauseOverlayObj.SetActive(showRemotePauseCard);
+        }
+        if (showRemotePauseCard && opponentPauseInfoText != null && lastOppPauseShownName != OpponentName)
+        {
+            lastOppPauseShownName = OpponentName;
+            string who = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
+            opponentPauseInfoText.text = $"{who} OYUNU DURDURDU!\nDEVAM ETMESİ BEKLENİYOR...";
+        }
+
+        bool shouldFreezeTime = localPaused || oppHold;
+        if (shouldFreezeTime)
+        {
+            if (Time.timeScale != 0f) Time.timeScale = 0f;
+        }
+        else
+        {
+            if (Time.timeScale == 0f) Time.timeScale = 1f;
+        }
     }
 
     private void FixedUpdate()
@@ -640,22 +723,27 @@ public class MultiplayerManager : MonoBehaviour
                         if (!localOnRocket)
                         {
                             opponentRocketTimer = Mathf.Max(opponentRocketTimer, 3.0f);
+                            GameAudioManager.PlayRocketSabotageAlarm();
                         }
+                        PlayOpponentPickupSfx(1.32f, 0.62f);
                     }
                     else if (pu.powerUpType == PowerUpType.Shield)
                     {
                         OpponentShield = true;
                         botShieldTimer = 12f;
+                        PlayOpponentPickupSfx(1.18f, 0.52f);
                     }
                     else if (pu.powerUpType == PowerUpType.SuperFeet)
                     {
                         OpponentSuperFeet = true;
                         botSuperFeetTimer = 12f;
+                        PlayOpponentPickupSfx(1.26f, 0.56f);
                     }
                 }
                 else if (kv.Value.GetComponent<HealthPickup>() != null)
                 {
                     OpponentHealth = Mathf.Min(5, OpponentHealth + 1);
+                    PlayOpponentPickupSfx(1.00f, 0.55f);
                 }
 
                 botItemPickupBuffer.Add(kv.Key);
@@ -710,6 +798,7 @@ public class MultiplayerManager : MonoBehaviour
         OpponentHealth = Mathf.Max(0, OpponentHealth - 1);
         botLockedTargetPlat = null;
         botHookSideSign = 0f;
+        PlayDuelHurtOrDeathSfx(false, OpponentHealth <= 0);
 
         if (OpponentHealth <= 0)
         {
@@ -719,10 +808,10 @@ public class MultiplayerManager : MonoBehaviour
         }
 
         // Meteor darbesi alan botu üstteki güvenli bir platformda yeniden doğur
-        PlatformMovement[] platforms = FindObjectsByType<PlatformMovement>(FindObjectsSortMode.None);
+        IReadOnlyList<PlatformMovement> platforms = PlatformMovement.ActivePlatforms;
         PlatformMovement respawnPlat = null;
         float highestY = -999f;
-        for (int i = 0; i < platforms.Length; i++)
+        for (int i = 0; i < platforms.Count; i++)
         {
             if (platforms[i] == null) continue;
             float py = platforms[i].transform.position.y;
@@ -748,10 +837,86 @@ public class MultiplayerManager : MonoBehaviour
         JumpDustEffect.SpawnSuperJumpBurst(respawnPos);
     }
 
+    private void EnsureDuelSfxReady()
+    {
+        if (duelSfxSource == null)
+        {
+            duelSfxSource = gameObject.GetComponent<AudioSource>();
+            if (duelSfxSource == null) duelSfxSource = gameObject.AddComponent<AudioSource>();
+            duelSfxSource.playOnAwake = false;
+            duelSfxSource.spatialBlend = 0f;
+        }
+
+        if (duelDamageClip == null || duelJumpClip == null || duelPickupClip == null)
+        {
+            GameManager gmRef = GameManager.Instance != null ? GameManager.Instance : FindFirstObjectByType<GameManager>();
+            if (gmRef != null && duelPickupClip == null && gmRef.canKazanmaSesi != null)
+            {
+                duelPickupClip = gmRef.canKazanmaSesi;
+            }
+            PlayerController pcRef = (gmRef != null && gmRef.player != null)
+                ? gmRef.player.GetComponent<PlayerController>()
+                : FindFirstObjectByType<PlayerController>();
+            if (pcRef != null)
+            {
+                if (duelDamageClip == null && pcRef.damageSound != null)
+                {
+                    duelDamageClip = pcRef.damageSound;
+                    duelDamageVolume = pcRef.hasarSesiSiddeti;
+                }
+                if (duelJumpClip == null && pcRef.jumpSound != null)
+                {
+                    duelJumpClip = pcRef.jumpSound;
+                    duelJumpVolume = pcRef.ziplamaSesiSiddeti;
+                }
+            }
+        }
+    }
+
+    private void PlayOpponentJumpSfx(bool isSuperJump)
+    {
+        if (!inActiveDuel || duelFinished) return;
+        if (Time.unscaledTime - lastOpponentJumpSfxTime < 0.09f) return;
+        EnsureDuelSfxReady();
+        if (duelJumpClip == null || duelSfxSource == null) return;
+
+        lastOpponentJumpSfxTime = Time.unscaledTime;
+        duelSfxSource.pitch = isSuperJump ? 1.24f : 1.08f;
+        float vol = duelJumpVolume * (isSuperJump ? 0.62f : 0.48f);
+        duelSfxSource.PlayOneShot(duelJumpClip, vol);
+    }
+
+    private void PlayOpponentPickupSfx(float pitch, float volumeScale)
+    {
+        if (!inActiveDuel || duelFinished) return;
+        EnsureDuelSfxReady();
+        if (duelPickupClip == null || duelSfxSource == null) return;
+
+        duelSfxSource.pitch = pitch;
+        duelSfxSource.PlayOneShot(duelPickupClip, volumeScale);
+    }
+
+    private void PlayDuelHurtOrDeathSfx(bool isLocalPlayer, bool isFinalDeath)
+    {
+        EnsureDuelSfxReady();
+        if (duelDamageClip == null || duelSfxSource == null) return;
+
+        if (!isLocalPlayer)
+        {
+            if (Time.unscaledTime - lastOpponentHurtSfxTime < 0.22f) return;
+            lastOpponentHurtSfxTime = Time.unscaledTime;
+        }
+
+        duelSfxSource.pitch = isLocalPlayer ? 1.0f : (isFinalDeath ? 0.84f : 0.94f);
+        float vol = isLocalPlayer ? duelDamageVolume : (duelDamageVolume * (isFinalDeath ? 1.0f : 0.80f));
+        duelSfxSource.PlayOneShot(duelDamageClip, vol);
+    }
+
     public void OnLocalPlayerEliminated(int finalLocalScore)
     {
         if (!inActiveDuel || localEliminated) return;
         localEliminated = true;
+        localPaused = false;
 
         GameManager gm = GameManager.Instance;
         if (gm != null)
@@ -759,7 +924,17 @@ public class MultiplayerManager : MonoBehaviour
             if (gm.player != null)
             {
                 PlayerController pc = gm.player.GetComponent<PlayerController>();
-                if (pc != null) pc.HideAllMobileControls();
+                if (pc != null)
+                {
+                    if (pc.damageSound != null)
+                    {
+                        duelDamageClip = pc.damageSound;
+                        duelDamageVolume = pc.hasarSesiSiddeti;
+                    }
+                    pc.HideAllMobileControls();
+                }
+                // Karakter objesi SetActive(false) olmadan önce kendi kalıcı AudioSource'umuzdan son ölüm sesini çal!
+                PlayDuelHurtOrDeathSfx(true, true);
                 gm.player.SetActive(false);
             }
             if (gm.pauseButton != null) gm.pauseButton.SetActive(false);
@@ -770,17 +945,33 @@ public class MultiplayerManager : MonoBehaviour
                 if (mobileButtons[i] != null) mobileButtons[i].gameObject.SetActive(false);
             }
         }
+        else
+        {
+            PlayDuelHurtOrDeathSfx(true, true);
+        }
+
+        // Karşı oyuncunun da öldüğümüzü anında duyup görmesi için durumu derhal yayınla
+        if (!IsBotMatch && !string.IsNullOrEmpty(CurrentRoomCode))
+        {
+            wsBroadcastTimer = 0f;
+            SendGameplayWsBroadcast();
+            if (!syncInFlight)
+            {
+                StartCoroutine(SyncMatchStateRoutine());
+            }
+        }
 
         LeaderboardService.EnsureInstance().SubmitScore(finalLocalScore);
 
         if (OpponentAlive)
         {
-            Time.timeScale = 1f;
+            Time.timeScale = IsOpponentPaused ? 0f : 1f;
             if (spectatorOverlayObj != null)
             {
                 spectatorOverlayObj.transform.SetAsLastSibling();
                 spectatorOverlayObj.SetActive(true);
             }
+            RefreshEffectiveDuelPauseState();
         }
         else
         {
@@ -790,6 +981,14 @@ public class MultiplayerManager : MonoBehaviour
 
     public void LeaveDuelAndReturnToMenu()
     {
+        // Pause menüsünden çıkılıyorsa karşı oyuncunun donuk kalmaması için son bir "ayrıldı / duraklatma bitti" paketi gönder!
+        if (inActiveDuel && !IsBotMatch && !string.IsNullOrEmpty(CurrentRoomCode))
+        {
+            localPaused = false;
+            localEliminated = true;
+            SendGameplayWsBroadcast();
+        }
+
         CloseRealtimeSocket();
         if (!string.IsNullOrEmpty(CurrentRoomCode) && !IsBotMatch)
         {
@@ -799,6 +998,8 @@ public class MultiplayerManager : MonoBehaviour
         inActiveDuel = false;
         localEliminated = false;
         duelFinished = false;
+        localPaused = false;
+        opponentPaused = false;
         CurrentRoomCode = string.Empty;
         Time.timeScale = 1f;
         SceneManager.LoadScene("MenuScene");
@@ -1288,7 +1489,11 @@ public class MultiplayerManager : MonoBehaviour
         inActiveDuel = true;
         localEliminated = false;
         duelFinished = false;
+        localPaused = false;
+        opponentPaused = false;
+        lastOppPauseShownName = null;
         rewardGranted = false;
+        GameAudioManager.PlayMatchFound();
         pendingLocalRocketTrigger = false;
         pendingWsRocketTrigger = false;
         pendingLocalJumpNet = false;
@@ -1414,6 +1619,11 @@ public class MultiplayerManager : MonoBehaviour
         PlayerController pc = gm != null && gm.player != null
             ? gm.player.GetComponent<PlayerController>()
             : FindFirstObjectByType<PlayerController>();
+        if (pc != null && pc.damageSound != null)
+        {
+            duelDamageClip = pc.damageSound;
+            duelDamageVolume = pc.hasarSesiSiddeti;
+        }
 
         Vector3 baseScale = (gm != null && gm.player != null)
             ? new Vector3(Mathf.Abs(gm.player.transform.localScale.x), Mathf.Abs(gm.player.transform.localScale.y), 1f)
@@ -1917,6 +2127,43 @@ public class MultiplayerManager : MonoBehaviour
 
         spectatorOverlayObj.SetActive(false);
 
+        // 3B. Rakip Oyunu Durdurduğunda Açılan Bekleme Penceresi (Senkronize Pause)
+        opponentPauseOverlayObj = CreateUIObject("OpponentPauseOverlay", canvasTr);
+        SetAnchors(opponentPauseOverlayObj, Vector2.zero, Vector2.one);
+
+        Image oppPauseDim = opponentPauseOverlayObj.AddComponent<Image>();
+        oppPauseDim.color = new Color(0.04f, 0.06f, 0.14f, 0.74f);
+
+        GameObject oppPauseCard = CreateUIObject("PauseWaitCard", opponentPauseOverlayObj.transform);
+        SetAnchors(oppPauseCard, new Vector2(0.09f, 0.34f), new Vector2(0.91f, 0.67f));
+        Image oppPauseCardBg = oppPauseCard.AddComponent<Image>();
+        oppPauseCardBg.sprite = cardSprite;
+        oppPauseCardBg.type = Image.Type.Sliced;
+        oppPauseCardBg.color = new Color(0.99f, 0.95f, 0.86f, 1f);
+
+        GameObject oppPauseHdr = CreateUIObject("Header", oppPauseCard.transform);
+        SetAnchors(oppPauseHdr, new Vector2(0.06f, 0.76f), new Vector2(0.94f, 0.94f));
+        Image oppPauseHdrBg = oppPauseHdr.AddComponent<Image>();
+        oppPauseHdrBg.sprite = pillSprite;
+        oppPauseHdrBg.type = Image.Type.Sliced;
+        oppPauseHdrBg.color = new Color(0.96f, 0.66f, 0.10f, 1f);
+
+        TextMeshProUGUI oppPauseTitle = CreateLabel(oppPauseHdr.transform, "Title", "OYUN DURAKLATILDI",
+            new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.90f), 12f, 19f, TextAlignmentOptions.Center, Color.white, true);
+        oppPauseTitle.fontStyle = FontStyles.Bold;
+
+        lastOppPauseShownName = OpponentName;
+        string initOppUpper = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
+        opponentPauseInfoText = CreateLabel(oppPauseCard.transform, "Info", $"{initOppUpper} OYUNU DURDURDU!\nDEVAM ETMESİ BEKLENİYOR...",
+            new Vector2(0.07f, 0.34f), new Vector2(0.93f, 0.72f), 10f, 16f, TextAlignmentOptions.Center, new Color(0.22f, 0.16f, 0.12f, 1f), false);
+        opponentPauseInfoText.textWrappingMode = TextWrappingModes.Normal;
+        opponentPauseInfoText.fontStyle = FontStyles.Bold;
+
+        CreateStyledActionButton(oppPauseCard.transform, "ExitPausedMatchBtn", "MAÇTAN ÇIK (ANA MENÜ)",
+            new Vector2(0.16f, 0.08f), new Vector2(0.84f, 0.28f), new Color(0.90f, 0.26f, 0.22f, 1f), LeaveDuelAndReturnToMenu);
+
+        opponentPauseOverlayObj.SetActive(false);
+
         // 4. Maç Sonu Düello Sonuç Kartı
         duelResultModalObj = CreateUIObject("DuelResultModal", canvasTr);
         SetAnchors(duelResultModalObj, Vector2.zero, Vector2.one);
@@ -2165,6 +2412,7 @@ public class MultiplayerManager : MonoBehaviour
             sf = gm != null && gm.IsSuperFeetActive,
             sh = gm != null && gm.HasShield,
             jmp = jumpedNow,
+            pz = localPaused && !localEliminated && !duelFinished,
             nm = LeaderboardService.EnsureInstance().CurrentUsername,
             ch = cachedSelectedCharId,
             sd = SharedSeed,
@@ -2253,7 +2501,8 @@ public class MultiplayerManager : MonoBehaviour
                 d.trig_rkt || d.rkt,
                 d.sf,
                 d.sh,
-                d.jmp);
+                d.jmp,
+                d.pz);
         }
     }
 
@@ -2273,7 +2522,8 @@ public class MultiplayerManager : MonoBehaviour
         bool trigRocket,
         bool sf,
         bool sh,
-        bool jumped)
+        bool jumped,
+        bool oppPaused)
     {
         if (!string.IsNullOrEmpty(oppName)) OpponentName = oppName;
         if (!string.IsNullOrEmpty(oppChar) && oppChar != OpponentCharId)
@@ -2291,8 +2541,20 @@ public class MultiplayerManager : MonoBehaviour
             LoadOpponentCornerSprites(OpponentCharId);
         }
 
-        // Gönderici saati farkını asimetrik minimum filtreyle izle (Wi-Fi gecikme sıçramalarından etkilenmez!)
-        if (oppMatchTime > 0.05f)
+        bool prevEffectivePaused = localPaused || opponentPaused;
+        int nextOppHpEarly = Mathf.Clamp(hp, 0, 5);
+        bool nextOppAliveEarly = alv && nextOppHpEarly > 0;
+        opponentPaused = oppPaused && nextOppAliveEarly && !duelFinished;
+        bool nowEffectivePaused = localPaused || opponentPaused;
+
+        if (prevEffectivePaused && !nowEffectivePaused)
+        {
+            // Duraklatma bittiği anda gönderici saat farkını yeniden kilitle ki karakter sıçramasın!
+            remoteHasClockOffset = false;
+        }
+
+        // Gönderici saati farkını yalnızca oyun akarken izle (duraklatmadayken unscaledTime ilerlediği için saat kaymasını önler!)
+        if (!nowEffectivePaused && oppMatchTime > 0.05f)
         {
             float sampleOffset = Time.unscaledTime - oppMatchTime;
             if (!remoteHasClockOffset)
@@ -2308,8 +2570,8 @@ public class MultiplayerManager : MonoBehaviour
             remotePacketSendTime = oppMatchTime;
         }
 
-        // Guest cihazda maç saati sapmasını doğrudan sıçratmadan yumuşak hata değişkenine aktar (Update'te %0 titremeyle eritilir)
-        if (!IsHost && oppMatchTime > 0.1f && Mathf.Abs(DuelMatchElapsedTime - oppMatchTime) < 4.5f)
+        // Guest cihazda maç saati sapmasını yalnızca oyun aktifken güncelle
+        if (!nowEffectivePaused && !IsHost && oppMatchTime > 0.1f && Mathf.Abs(DuelMatchElapsedTime - oppMatchTime) < 4.5f)
         {
             float desiredGuestTime = oppMatchTime + 0.115f;
             float rawErr = desiredGuestTime - DuelMatchElapsedTime;
@@ -2324,18 +2586,53 @@ public class MultiplayerManager : MonoBehaviour
             }
         }
 
-        OpponentHealth = Mathf.Clamp(hp, 0, 5);
+        RefreshEffectiveDuelPauseState();
+
+        int prevOppHp = OpponentHealth;
+        bool wasOppAlive = OpponentAlive;
+        bool prevOppShield = OpponentShield;
+        bool prevOppSuperFeet = OpponentSuperFeet;
+        bool prevOppRocket = remoteRocketActive;
+        int nextOppHp = Mathf.Clamp(hp, 0, 5);
+        bool nextOppAlive = alv && nextOppHp > 0;
+
+        OpponentHealth = nextOppHp;
         OpponentScore = Mathf.Max(OpponentScore, sc);
-        OpponentAlive = alv && OpponentHealth > 0;
+        OpponentAlive = nextOppAlive;
         OpponentSuperFeet = sf;
         OpponentShield = sh;
         remoteRocketActive = rkt;
+
+        // Online rakip can kaybettiğinde, elendiğinde veya güçlendirme/can aldığında seslerini biz de duyalım!
+        if (inActiveDuel && DuelMatchElapsedTime > 0.25f)
+        {
+            if (wasOppAlive && !nextOppAlive)
+            {
+                PlayDuelHurtOrDeathSfx(false, true);
+            }
+            else if (wasOppAlive && nextOppHp < prevOppHp)
+            {
+                PlayDuelHurtOrDeathSfx(false, false);
+            }
+            else if (wasOppAlive && nextOppHp > prevOppHp)
+            {
+                PlayOpponentPickupSfx(1.00f, 0.55f);
+            }
+
+            if (nextOppAlive)
+            {
+                if (!prevOppRocket && rkt) PlayOpponentPickupSfx(1.32f, 0.62f);
+                else if (!prevOppSuperFeet && sf) PlayOpponentPickupSfx(1.26f, 0.56f);
+                else if (!prevOppShield && sh) PlayOpponentPickupSfx(1.18f, 0.52f);
+            }
+        }
 
         int prevPlat = remotePacketPlatIdx;
         if ((jumped || (prevPlat >= 0 && platIdx < 0 && vy > 1.0f)) && remoteJumpAnimCooldown <= 0f)
         {
             remoteJumpAnimCooldown = 0.20f;
             botVisualStretch = sf ? new Vector2(0.70f, 1.38f) : new Vector2(0.80f, 1.24f);
+            PlayOpponentJumpSfx(sf);
             if (opponentAvatarObj != null)
             {
                 Vector3 dustPos = opponentAvatarObj.transform.position + new Vector3(0f, -0.22f, 0f);
@@ -2361,6 +2658,7 @@ public class MultiplayerManager : MonoBehaviour
         if (trigRocket && !localOnRocket && opponentRocketTimer <= 0.1f)
         {
             opponentRocketTimer = 3.0f;
+            GameAudioManager.PlayRocketSabotageAlarm();
         }
     }
 
@@ -2425,6 +2723,10 @@ public class MultiplayerManager : MonoBehaviour
                         OpponentScore = Mathf.Max(OpponentScore, resp.opp_score);
                         if (!resp.opp_alive || resp.opp_health <= 0)
                         {
+                            if (OpponentAlive)
+                            {
+                                PlayDuelHurtOrDeathSfx(false, true);
+                            }
                             OpponentHealth = 0;
                             OpponentAlive = false;
                         }
@@ -2455,7 +2757,8 @@ public class MultiplayerManager : MonoBehaviour
                             resp.opp_rocket,
                             resp.opp_superfeet,
                             resp.opp_shield,
-                            false);
+                            false,
+                            opponentPaused);
                     }
                 }
             }
@@ -2735,6 +3038,7 @@ public class MultiplayerManager : MonoBehaviour
                 botUngroundLockTimer = 0.06f;
                 botVisualStretch = new Vector2(0.84f, 1.20f);
                 JumpDustEffect.SpawnJumpDust(feetPos);
+                PlayOpponentJumpSfx(false);
                 botCornerHopCooldown = 0.24f;
                 botLockedTargetPlat = cornerPlat;
                 botHookSideSign = 0f;
@@ -3103,6 +3407,7 @@ public class MultiplayerManager : MonoBehaviour
             else
             {
                 OpponentHealth = Mathf.Max(0, OpponentHealth - 1);
+                PlayDuelHurtOrDeathSfx(false, OpponentHealth <= 0);
                 if (OpponentHealth <= 0)
                 {
                     OpponentAlive = false;
@@ -3161,11 +3466,13 @@ public class MultiplayerManager : MonoBehaviour
         {
             botVisualStretch = new Vector2(0.70f, 1.38f);
             JumpDustEffect.SpawnSuperJumpBurst(feetPos);
+            PlayOpponentJumpSfx(true);
         }
         else
         {
             botVisualStretch = new Vector2(0.80f, 1.24f);
             JumpDustEffect.SpawnJumpDust(feetPos);
+            PlayOpponentJumpSfx(false);
         }
         botGrounded = false;
         botWasGrounded = false;
@@ -3963,7 +4270,11 @@ public class MultiplayerManager : MonoBehaviour
     {
         if (duelFinished) return;
         duelFinished = true;
+        localPaused = false;
+        opponentPaused = false;
+        Time.timeScale = 1f;
 
+        if (opponentPauseOverlayObj != null) opponentPauseOverlayObj.SetActive(false);
         if (spectatorOverlayObj != null) spectatorOverlayObj.SetActive(false);
         if (sabotageBannerObj != null) sabotageBannerObj.SetActive(false);
 
@@ -3977,6 +4288,9 @@ public class MultiplayerManager : MonoBehaviour
             CharacterShopData.AddCoins(DuelWinCoinReward);
             if (GameManager.Instance != null) GameManager.Instance.UpdateCoinUI();
         }
+
+        if (iWon) GameAudioManager.PlayWinJingle();
+        else GameAudioManager.PlayLoseJingle();
 
         LeaderboardService.EnsureInstance().SubmitScore(myScore);
 
