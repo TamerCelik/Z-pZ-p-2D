@@ -149,6 +149,7 @@ public class ShopMenuUI : MonoBehaviour
         {
             shopPanel.SetActive(true);
         }
+        GameAudioManager.SetShopMusicActive(true);
     }
 
     public void CloseShop()
@@ -161,6 +162,7 @@ public class ShopMenuUI : MonoBehaviour
         {
             shopPanel.SetActive(false);
         }
+        GameAudioManager.SetShopMusicActive(false);
         PlayUiSound(0.95f, 0.30f);
     }
 
@@ -202,14 +204,14 @@ public class ShopMenuUI : MonoBehaviour
         if (!ok && insufficientFunds)
         {
             SetStatusMessage("YETERSIZ COIN!", new Color(0.86f, 0.22f, 0.28f, 1f));
-            PlayUiSound(0.66f, 0.35f);
+            GameAudioManager.PlayErrorBuzz();
             return;
         }
 
         if (newlyBought)
         {
             SetStatusMessage("YENI KOSTUM ACILDI!", new Color(0.10f, 0.64f, 0.32f, 1f));
-            PlayUiSound(1.42f, 0.55f);
+            GameAudioManager.PlayShopPurchase();
         }
         else if (ok)
         {

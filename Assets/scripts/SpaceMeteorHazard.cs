@@ -106,6 +106,7 @@ public class SpaceMeteorSpawner : MonoBehaviour
         SpriteRenderer warnSr = warnObj.AddComponent<SpriteRenderer>();
         warnSr.sprite = GetWarningSprite();
         warnSr.sortingOrder = 25;
+        GameAudioManager.PlayMeteorWarning();
 
         float elapsed = 0f;
         while (elapsed < warningDuration)
@@ -348,6 +349,7 @@ public class SpaceMeteorProjectile : MonoBehaviour
         if (hitTriggered) return false;
         hitTriggered = true;
         JumpDustEffect.SpawnJumpDust(transform.position);
+        GameAudioManager.PlayMeteorHit();
         Destroy(gameObject);
         return true;
     }
@@ -361,6 +363,7 @@ public class SpaceMeteorProjectile : MonoBehaviour
         {
             hitTriggered = true;
             JumpDustEffect.SpawnJumpDust(transform.position);
+            GameAudioManager.PlayMeteorHit();
 
             GameManager gm = GameManager.Instance != null ? GameManager.Instance : Object.FindFirstObjectByType<GameManager>();
             if (gm != null)

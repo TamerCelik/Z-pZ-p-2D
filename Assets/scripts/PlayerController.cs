@@ -33,6 +33,8 @@ public class PlayerController : MonoBehaviour
     public GameObject jumpButtonObj;
     public GameObject bottomBarObj;
     private MobileAnalogStick analogStick;
+    private GameObject analogJumpButtonObj;
+    private static Sprite cachedAnalogJumpBtnSprite;
 
     // Alt ölüm çizgisi (DeadZone): Tuş modunda alt barın üstünde, Analog modunda ekran bitiminin altında konumlanır
     private Transform bottomDeadZoneTr;
@@ -172,7 +174,7 @@ public class PlayerController : MonoBehaviour
 
         mobileMoveInput = 0f;
 
-        if (controlMode == KawaiiControlSelectorUI.ModeJoystick) // Joystick Modu: Alt bar ve tüm butonlar kalkar, solda Analog görünür
+        if (controlMode == KawaiiControlSelectorUI.ModeJoystick) // Joystick Modu: Alt bar kalkar; solda kawaii Analog, sağda kawaii Pembe Zıplama tuşu görünür
         {
             if (bottomBarObj != null) bottomBarObj.SetActive(false);
             if (leftButtonObj != null) leftButtonObj.SetActive(false);
@@ -185,12 +187,20 @@ public class PlayerController : MonoBehaviour
                 analogStick.gameObject.SetActive(true);
                 analogStick.ResetStickImmediate();
             }
+
+            EnsureAnalogJumpButtonCreated();
+            if (analogJumpButtonObj != null)
+            {
+                analogJumpButtonObj.SetActive(true);
+            }
+
             UpdateDeadZoneForControlMode();
             return;
         }
 
-        // Yön Tuşları Modu (0): Alt bar ve butonlar açık, analog kapalı
+        // Yön Tuşları Modu (0): Alt bar ve butonlar açık, analog ve sağ pembe zıplama tuşu kapalı
         if (analogStick != null) analogStick.gameObject.SetActive(false);
+        if (analogJumpButtonObj != null) analogJumpButtonObj.SetActive(false);
         if (bottomBarObj != null) bottomBarObj.SetActive(true);
         if (jumpButtonObj != null) jumpButtonObj.SetActive(true);
         if (leftButtonObj != null) leftButtonObj.SetActive(true);
@@ -208,34 +218,99 @@ public class PlayerController : MonoBehaviour
         if (rightButtonObj != null) rightButtonObj.SetActive(false);
         if (jumpButtonObj != null) jumpButtonObj.SetActive(false);
         if (analogStick != null) analogStick.gameObject.SetActive(false);
+        if (analogJumpButtonObj != null) analogJumpButtonObj.SetActive(false);
     }
 
     private void EnsureAnalogStickCreated()
     {
         if (analogStick != null) return;
 
-        Transform canvasTr = null;
-        int siblingIdx = -1;
-        if (bottomBarObj != null && bottomBarObj.transform.parent != null)
-        {
-            canvasTr = bottomBarObj.transform.parent;
-            siblingIdx = bottomBarObj.transform.GetSiblingIndex() + 1;
-        }
-        else if (jumpButtonObj != null && jumpButtonObj.transform.parent != null)
-        {
-            canvasTr = jumpButtonObj.transform.parent;
-            siblingIdx = jumpButtonObj.transform.GetSiblingIndex();
-        }
-        else
-        {
-            Canvas c = Object.FindFirstObjectByType<Canvas>();
-            if (c != null) canvasTr = c.transform;
-        }
-
+        Transform canvasTr = FindMobileControlsCanvas(out int siblingIdx);
         if (canvasTr != null)
         {
             analogStick = MobileAnalogStick.CreateUnderCanvas(canvasTr, siblingIdx);
         }
+    }
+
+    private void EnsureAnalogJumpButtonCreated()
+    {
+        if (analogJumpButtonObj != null) return;
+
+        Transform canvasTr = FindMobileControlsCanvas(out int siblingIdx);
+        if (canvasTr == null) return;
+
+        analogJumpButtonObj = new GameObject(
+            "MobileAnalogJumpButton",
+            typeof(RectTransform),
+            typeof(CanvasRenderer),
+            typeof(UnityEngine.UI.Image),
+            typeof(MobileButton));
+        analogJumpButtonObj.transform.SetParent(canvasTr, false);
+        if (siblingIdx >= 0 && siblingIdx < canvasTr.childCount)
+        {
+            analogJumpButtonObj.transform.SetSiblingIndex(Mathf.Min(canvasTr.childCount - 1, siblingIdx + 1));
+        }
+
+        // Sağ altta geniş, başparmak dostu dokunma alanı (sol alttaki büyük analog ile simetrik yükseklikte)
+        RectTransform hitRt = analogJumpButtonObj.GetComponent<RectTransform>();
+        hitRt.anchorMin = new Vector2(1f, 0f);
+        hitRt.anchorMax = new Vector2(1f, 0f);
+        hitRt.pivot = new Vector2(0.5f, 0.5f);
+        hitRt.anchoredPosition = new Vector2(-84f, 92f);
+        hitRt.sizeDelta = new Vector2(158f, 158f);
+
+        UnityEngine.UI.Image hitImg = analogJumpButtonObj.GetComponent<UnityEngine.UI.Image>();
+        hitImg.color = new Color(0f, 0f, 0f, 0f);
+        hitImg.raycastTarget = true;
+
+        // 2. referans görseldeki kawaii pembe piksel zıplama tuşu görseli
+        GameObject visObj = new GameObject(
+            "JumpBtnVisual",
+            typeof(RectTransform),
+            typeof(CanvasRenderer),
+            typeof(UnityEngine.UI.Image));
+        visObj.transform.SetParent(analogJumpButtonObj.transform, false);
+        RectTransform visRt = visObj.GetComponent<RectTransform>();
+        visRt.anchorMin = new Vector2(0.5f, 0.5f);
+        visRt.anchorMax = new Vector2(0.5f, 0.5f);
+        visRt.pivot = new Vector2(0.5f, 0.5f);
+        visRt.anchoredPosition = Vector2.zero;
+        visRt.sizeDelta = new Vector2(108f, 108f);
+
+        if (cachedAnalogJumpBtnSprite == null)
+        {
+            cachedAnalogJumpBtnSprite = MobileAnalogStick.LoadCrispPixelUISprite("UI/analog_jump_btn_kawaii");
+        }
+
+        UnityEngine.UI.Image visImg = visObj.GetComponent<UnityEngine.UI.Image>();
+        visImg.sprite = cachedAnalogJumpBtnSprite;
+        visImg.preserveAspect = true;
+        visImg.raycastTarget = false;
+        visImg.color = Color.white;
+
+        MobileButton mb = analogJumpButtonObj.GetComponent<MobileButton>();
+        mb.buttonType = MobileButton.ButtonType.Jump;
+        mb.stopOnPointerExit = false;
+        mb.pressScale = 0.90f;
+        mb.animationSpeed = 18f;
+    }
+
+    private Transform FindMobileControlsCanvas(out int siblingIdx)
+    {
+        siblingIdx = -1;
+        if (bottomBarObj != null && bottomBarObj.transform.parent != null)
+        {
+            siblingIdx = bottomBarObj.transform.GetSiblingIndex() + 1;
+            return bottomBarObj.transform.parent;
+        }
+        if (jumpButtonObj != null && jumpButtonObj.transform.parent != null)
+        {
+            siblingIdx = jumpButtonObj.transform.GetSiblingIndex();
+            return jumpButtonObj.transform.parent;
+        }
+
+        Canvas c = Object.FindFirstObjectByType<Canvas>();
+        return c != null ? c.transform : null;
     }
 
     private static GameObject FindUiObjectByName(string objName)
@@ -362,6 +437,9 @@ public class PlayerController : MonoBehaviour
 
     void Update()
     {
+        if (Time.timeScale <= 0.0001f)
+            return;
+
         // Ekran boyutu veya oranı değişirse sınırları güncelle
         Camera mainCam = Camera.main;
         if (mainCam != null && Mathf.Abs(mainCam.aspect - lastAspect) > 0.005f)
@@ -420,8 +498,9 @@ public class PlayerController : MonoBehaviour
 
         if (yerdeMi && !wasGroundedForSquash && rb.linearVelocity.y <= 0.1f)
         {
-            // Yere inişte tatlı ezilme (squash)
+            // Yere inişte tatlı ezilme (squash) + hafif kawaii iniş pıtırtısı
             visualStretch = new Vector2(1.14f, 0.88f);
+            GameAudioManager.PlayLandSoft();
         }
         wasGroundedForSquash = yerdeMi;
 
@@ -503,6 +582,7 @@ public class PlayerController : MonoBehaviour
             {
                 visualStretch = new Vector2(0.70f, 1.38f);
                 JumpDustEffect.SpawnSuperJumpBurst(feetPos);
+                GameAudioManager.PlaySuperJumpBoing();
             }
             else
             {
