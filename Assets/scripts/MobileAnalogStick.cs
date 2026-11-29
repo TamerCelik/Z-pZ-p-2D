@@ -3,17 +3,15 @@ using UnityEngine.EventSystems;
 using UnityEngine.UI;
 
 /// <summary>
-/// Analog kontrol modu (ControlMode == 2) için alt barın yerine geçen şık dairesel analog çubuk.
-/// - Sağa / sola çekildiğinde orantılı ve akıcı yatay hareket verir.
-/// - Yukarı (veya çapraz yukarı-sol / yukarı-sağ) itildiğinde zıplamayı tetikler.
+/// Analog kontrol modu (ControlMode == 2) için sol altta yer alan kawaii piksel-art dairesel analog çubuk.
+/// - Sadece sağa ve sola yatay hareketi kontrol eder (zıplama sağ alttaki pembe zıplama tuşuyla yapılır).
 /// </summary>
 public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandler, IPointerUpHandler
 {
     [Header("Analog Ayarları")]
-    public float maxRadius = 38f;
-    public float horizontalDeadZone = 0.09f;
-    public float fullSpeedThreshold = 0.68f;
-    public float jumpUpThreshold = 0.38f;
+    public float maxRadius = 40f;
+    public float horizontalDeadZone = 0.08f;
+    public float fullSpeedThreshold = 0.65f;
     public float returnSmoothSpeed = 18f;
 
     private RectTransform touchZoneRect;
@@ -26,11 +24,28 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
     private bool isDragging = false;
     private int activePointerId = -999;
     private Vector2 currentKnobPos = Vector2.zero;
-    private Vector2 normalizedStick = Vector2.zero;
-    private bool jumpTriggeredOnCurrentPush = false;
+    private float normalizedX = 0f;
 
     private static Sprite cachedRingSprite;
     private static Sprite cachedKnobSprite;
+
+    public static Sprite LoadCrispPixelUISprite(string resourcePath)
+    {
+        Sprite sp = Resources.Load<Sprite>(resourcePath);
+        if (sp != null)
+        {
+            if (sp.texture != null) sp.texture.filterMode = FilterMode.Point;
+            return sp;
+        }
+
+        Texture2D tex = Resources.Load<Texture2D>(resourcePath);
+        if (tex != null)
+        {
+            tex.filterMode = FilterMode.Point;
+            return Sprite.Create(tex, new Rect(0f, 0f, tex.width, tex.height), new Vector2(0.5f, 0.5f), 100f);
+        }
+        return null;
+    }
 
     public static MobileAnalogStick CreateUnderCanvas(Transform canvasTransform, int desiredSiblingIndex)
     {
@@ -46,14 +61,14 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
         rootRt.anchorMin = new Vector2(0f, 0f);
         rootRt.anchorMax = new Vector2(0f, 0f);
         rootRt.pivot = new Vector2(0.5f, 0.5f);
-        rootRt.anchoredPosition = new Vector2(90f, 84f);
-        rootRt.sizeDelta = new Vector2(180f, 164f);
+        rootRt.anchoredPosition = new Vector2(94f, 92f);
+        rootRt.sizeDelta = new Vector2(192f, 186f);
 
         Image hitImg = rootObj.GetComponent<Image>();
         hitImg.color = new Color(0f, 0f, 0f, 0f);
         hitImg.raycastTarget = true;
 
-        // Dış yarı saydam ince halka (referans görseldeki dairesel çerçeve)
+        // Dış kawaii lavanta piksel halka (1. referans görsel)
         GameObject ringObj = new GameObject("AnalogOuterRing", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
         ringObj.transform.SetParent(rootObj.transform, false);
         RectTransform ringRt = ringObj.GetComponent<RectTransform>();
@@ -61,14 +76,15 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
         ringRt.anchorMax = new Vector2(0.5f, 0.5f);
         ringRt.pivot = new Vector2(0.5f, 0.5f);
         ringRt.anchoredPosition = Vector2.zero;
-        ringRt.sizeDelta = new Vector2(126f, 126f);
+        ringRt.sizeDelta = new Vector2(148f, 148f);
 
         Image rImg = ringObj.GetComponent<Image>();
         rImg.sprite = GetOrCreateRingSprite();
+        rImg.preserveAspect = true;
         rImg.raycastTarget = false;
-        rImg.color = new Color(1f, 1f, 1f, 0.88f);
+        rImg.color = new Color(1f, 1f, 1f, 0.94f);
 
-        // İç parlak 3B içbükey beyaz analog topuzu
+        // İç parlak pembe piksel analog topuzu (1. referans görsel)
         GameObject knobObj = new GameObject("AnalogThumbKnob", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image));
         knobObj.transform.SetParent(ringObj.transform, false);
         RectTransform knobRt = knobObj.GetComponent<RectTransform>();
@@ -76,10 +92,11 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
         knobRt.anchorMax = new Vector2(0.5f, 0.5f);
         knobRt.pivot = new Vector2(0.5f, 0.5f);
         knobRt.anchoredPosition = Vector2.zero;
-        knobRt.sizeDelta = new Vector2(60f, 60f);
+        knobRt.sizeDelta = new Vector2(72f, 72f);
 
         Image kImg = knobObj.GetComponent<Image>();
         kImg.sprite = GetOrCreateKnobSprite();
+        kImg.preserveAspect = true;
         kImg.raycastTarget = false;
         kImg.color = Color.white;
 
@@ -110,11 +127,10 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
         isDragging = false;
         activePointerId = -999;
         currentKnobPos = Vector2.zero;
-        normalizedStick = Vector2.zero;
-        jumpTriggeredOnCurrentPush = false;
+        normalizedX = 0f;
 
         if (knobRect != null) knobRect.anchoredPosition = Vector2.zero;
-        if (ringImage != null) ringImage.color = new Color(1f, 1f, 1f, 0.88f);
+        if (ringImage != null) ringImage.color = new Color(1f, 1f, 1f, 0.94f);
 
         if (player != null)
         {
@@ -142,9 +158,8 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
         if (eventData.pointerId != activePointerId) return;
         isDragging = false;
         activePointerId = -999;
-        normalizedStick = Vector2.zero;
-        jumpTriggeredOnCurrentPush = false;
-        if (ringImage != null) ringImage.color = new Color(1f, 1f, 1f, 0.88f);
+        normalizedX = 0f;
+        if (ringImage != null) ringImage.color = new Color(1f, 1f, 1f, 0.94f);
 
         EnsurePlayer();
         if (player != null)
@@ -166,6 +181,8 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
             return;
         }
 
+        // Topuz daire içinde yukarı/aşağı/sağa/sola 360° serbestçe hareket eder;
+        // ancak oynanışta SADECE sağ ve sol yatay hareketi kontrol eder (zıplama sağdaki tuştadır).
         Vector2 clamped = Vector2.ClampMagnitude(localPoint, maxRadius);
         currentKnobPos = clamped;
         if (knobRect != null)
@@ -173,7 +190,7 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
             knobRect.anchoredPosition = currentKnobPos;
         }
 
-        normalizedStick = clamped / Mathf.Max(1f, maxRadius);
+        normalizedX = Mathf.Clamp(localPoint.x / Mathf.Max(1f, maxRadius), -1f, 1f);
         ApplyStickToPlayer();
     }
 
@@ -182,29 +199,14 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
         EnsurePlayer();
         if (player == null) return;
 
-        // 1. Orantılı yatay hareket (ölü bölge + tam hıza yumuşak geçiş)
-        float absX = Mathf.Abs(normalizedStick.x);
+        float absX = Mathf.Abs(normalizedX);
         float moveX = 0f;
         if (absX > horizontalDeadZone)
         {
             float t = Mathf.InverseLerp(horizontalDeadZone, fullSpeedThreshold, absX);
-            moveX = Mathf.Sign(normalizedStick.x) * t;
+            moveX = Mathf.Sign(normalizedX) * t;
         }
         player.SetMobileMoveInput(moveX);
-
-        // 2. Yukarı / çapraz yukarı itişte zıplama
-        if (normalizedStick.y >= jumpUpThreshold)
-        {
-            if (!jumpTriggeredOnCurrentPush)
-            {
-                jumpTriggeredOnCurrentPush = true;
-                player.TriggerMobileJump();
-            }
-        }
-        else if (normalizedStick.y < jumpUpThreshold * 0.65f)
-        {
-            jumpTriggeredOnCurrentPush = false;
-        }
     }
 
     private void Update()
@@ -221,13 +223,6 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
                 currentKnobPos = Vector2.zero;
                 if (knobRect != null) knobRect.anchoredPosition = Vector2.zero;
             }
-            return;
-        }
-
-        // Parmağı yukarı/çapraz-yukarı basılı tutarken yeni bir platforma inildiğinde akıcı şekilde tekrar zıplat
-        if (normalizedStick.y >= 0.46f && player != null && player.IsGrounded)
-        {
-            player.TriggerMobileJump();
         }
     }
 
@@ -235,37 +230,38 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
     {
         if (cachedRingSprite != null) return cachedRingSprite;
 
-        const int size = 256;
+        cachedRingSprite = LoadCrispPixelUISprite("UI/analog_ring_kawaii");
+        if (cachedRingSprite != null) return cachedRingSprite;
+
+        const int size = 84;
         Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
         {
-            filterMode = FilterMode.Bilinear,
+            filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Clamp
         };
 
         Color[] cols = new Color[size * size];
         float half = (size - 1) * 0.5f;
+        Color cOuter = new Color(0.596f, 0.592f, 0.808f, 0.96f);
+        Color cRim   = new Color(0.91f, 0.905f, 0.98f, 0.98f);
+        Color cMid   = new Color(0.718f, 0.718f, 0.894f, 0.91f);
+        Color cDish  = new Color(0.796f, 0.804f, 0.937f, 0.84f);
 
         for (int y = 0; y < size; y++)
         {
-            float ny = (y - half) / half;
+            float dy = Mathf.Abs(y - half);
             for (int x = 0; x < size; x++)
             {
-                float nx = (x - half) / half;
-                float r = Mathf.Sqrt(nx * nx + ny * ny);
+                float dx = Mathf.Abs(x - half);
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                if (r > 40.6f) { cols[y * size + x] = Color.clear; continue; }
 
-                if (r > 0.98f)
-                {
-                    cols[y * size + x] = Color.clear;
-                    continue;
-                }
-
-                // İnce yarı saydam dış çember (r = 0.895 .. 0.955) + çok hafif iç dolgu
-                float outerEdge = Mathf.Clamp01((0.96f - r) / 0.022f);
-                float ringBand = Mathf.Clamp01(1f - Mathf.Abs(r - 0.922f) / 0.032f);
-                float innerFill = r < 0.90f ? 0.075f : 0f;
-
-                float alpha = Mathf.Clamp01(innerFill + ringBand * 0.30f) * outerEdge;
-                cols[y * size + x] = new Color(0.66f, 0.77f, 0.94f, alpha);
+                bool tick = (dx <= 1.1f || dy <= 1.1f) && r >= 35.2f && r <= 39.5f;
+                if (r >= 38.8f) cols[y * size + x] = cOuter;
+                else if (r >= 35.4f) cols[y * size + x] = tick ? cOuter : Color.clear;
+                else if (r >= 33.6f) cols[y * size + x] = cRim;
+                else if (r >= 29.8f) cols[y * size + x] = cMid;
+                else cols[y * size + x] = cDish;
             }
         }
 
@@ -279,62 +275,32 @@ public class MobileAnalogStick : MonoBehaviour, IPointerDownHandler, IDragHandle
     {
         if (cachedKnobSprite != null) return cachedKnobSprite;
 
-        const int size = 192;
+        cachedKnobSprite = LoadCrispPixelUISprite("UI/analog_knob_kawaii");
+        if (cachedKnobSprite != null) return cachedKnobSprite;
+
+        const int size = 46;
         Texture2D tex = new Texture2D(size, size, TextureFormat.RGBA32, false)
         {
-            filterMode = FilterMode.Bilinear,
+            filterMode = FilterMode.Point,
             wrapMode = TextureWrapMode.Clamp
         };
 
         Color[] cols = new Color[size * size];
         float half = (size - 1) * 0.5f;
+        Color cBorder = new Color(0.11f, 0.08f, 0.14f, 1f);
+        Color cPink   = new Color(0.965f, 0.64f, 0.70f, 1f);
+        Color cShade  = new Color(0.88f, 0.49f, 0.57f, 1f);
 
         for (int y = 0; y < size; y++)
         {
-            float ny = (y - half) / half;
+            float dy = half - y; // top positive in image coords
             for (int x = 0; x < size; x++)
             {
-                float nx = (x - half) / half;
-
-                // Hafif alt gölge
-                float shadowDist = Mathf.Sqrt(nx * nx + (ny + 0.055f) * (ny + 0.055f));
-                float shadowAlpha = Mathf.Clamp01((0.95f - shadowDist) / 0.09f) * 0.28f;
-
-                float r = Mathf.Sqrt(nx * nx + ny * ny);
-                if (r > 0.91f)
-                {
-                    cols[y * size + x] = shadowAlpha > 0.002f
-                        ? new Color(0.04f, 0.07f, 0.16f, shadowAlpha)
-                        : Color.clear;
-                    continue;
-                }
-
-                float edgeAA = Mathf.Clamp01((0.91f - r) / 0.025f);
-
-                Color knobCol;
-                if (r >= 0.72f)
-                {
-                    // Dış 3B yuvarlatılmış çerçeve (üstte parlak beyaz, altta gümüş-mavi gölge)
-                    float bevelLight = Mathf.Clamp01(0.58f + ny * 0.38f - nx * 0.14f);
-                    knobCol = Color.Lerp(
-                        new Color(0.73f, 0.78f, 0.87f, 1f),
-                        new Color(1.00f, 1.00f, 1.00f, 1f),
-                        bevelLight);
-                }
-                else
-                {
-                    // İçbükey (concave) başparmak yuvası: sol-üst hafif gümüş gölge, sağ-alt parlak beyaz
-                    float dishLight = Mathf.Clamp01(0.52f - ny * 0.34f + nx * 0.18f + (r / 0.72f) * 0.14f);
-                    knobCol = Color.Lerp(
-                        new Color(0.84f, 0.88f, 0.94f, 1f),
-                        new Color(0.99f, 0.995f, 1.00f, 1f),
-                        dishLight);
-                }
-
-                // Kenar yumuşatmasıyla alt gölgeyi birleştir
-                Color finalCol = Color.Lerp(new Color(0.04f, 0.07f, 0.16f, shadowAlpha), knobCol, edgeAA);
-                finalCol.a = Mathf.Max(shadowAlpha, edgeAA);
-                cols[y * size + x] = finalCol;
+                float dx = x - half;
+                float r = Mathf.Sqrt(dx * dx + dy * dy);
+                if (r > 21.2f) { cols[y * size + x] = Color.clear; continue; }
+                if (r >= 19.6f) cols[y * size + x] = cBorder;
+                else cols[y * size + x] = (dx - dy > 10f) ? cShade : cPink;
             }
         }
 
