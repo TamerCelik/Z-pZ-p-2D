@@ -170,7 +170,7 @@ public class GameManager : MonoBehaviour
             else PauseGame();
         }
 
-        if (isGameActive && !isPaused)
+        if (isGameActive && !isPaused && !MultiplayerManager.IsOpponentPaused)
         {
             if (postRocketGraceTimer > 0f)
             {
@@ -261,16 +261,21 @@ public class GameManager : MonoBehaviour
         {
             kawaiiControlSelector = KawaiiControlSelectorUI.Attach(ayarlarSubPanel, SetControlMode);
         }
+
+        if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
+        {
+            MultiplayerManager.Instance.NotifyLocalPauseChanged(true);
+        }
     }
 
     public void ResumeGame()
     {
         isPaused = false;
-        Time.timeScale = 1f;
+        Time.timeScale = MultiplayerManager.IsOpponentPaused ? 0f : 1f;
 
         if (pausePanel != null) pausePanel.SetActive(false);
         if (ayarlarSubPanel != null) ayarlarSubPanel.SetActive(false);
-        if (pauseButton != null) pauseButton.SetActive(true);
+        if (pauseButton != null && !MultiplayerManager.IsSpectating) pauseButton.SetActive(true);
 
         // Kontrol moduna göre butonları tazele
         PlayerController pc = Object.FindFirstObjectByType<PlayerController>();
@@ -279,6 +284,11 @@ public class GameManager : MonoBehaviour
             pc.controlMode = KawaiiControlSelectorUI.GetNormalizedControlMode();
             pc.SetMobileMoveInput(0f);
             pc.ApplyControlModeUI();
+        }
+
+        if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
+        {
+            MultiplayerManager.Instance.NotifyLocalPauseChanged(false);
         }
     }
 
@@ -365,15 +375,7 @@ public class GameManager : MonoBehaviour
     {
         hasShield = true;
         shieldTimer = shieldDuration;
-
-        if (canKazanmaSesi != null)
-        {
-            if (audioSource == null) audioSource = GetComponent<AudioSource>();
-            if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
-            audioSource.pitch = 1.18f;
-            audioSource.PlayOneShot(canKazanmaSesi, 0.7f);
-            audioSource.pitch = 1f;
-        }
+        GameAudioManager.PlayShieldPickup();
 
         EnsureShieldVisual();
         if (shieldVisualObj != null) shieldVisualObj.SetActive(true);
@@ -383,15 +385,7 @@ public class GameManager : MonoBehaviour
     {
         hasSuperFeet = true;
         superFeetTimer = superFeetDuration;
-
-        if (canKazanmaSesi != null)
-        {
-            if (audioSource == null) audioSource = GetComponent<AudioSource>();
-            if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
-            audioSource.pitch = 1.26f;
-            audioSource.PlayOneShot(canKazanmaSesi, 0.78f);
-            audioSource.pitch = 1f;
-        }
+        GameAudioManager.PlaySuperFeetPickup();
 
         EnsureSuperFeetVisual();
         if (superFeetVisualObj != null) superFeetVisualObj.SetActive(true);
@@ -468,14 +462,7 @@ public class GameManager : MonoBehaviour
             MultiplayerManager.Instance.NotifyLocalRocketPickedUp();
         }
 
-        if (canKazanmaSesi != null)
-        {
-            if (audioSource == null) audioSource = GetComponent<AudioSource>();
-            if (audioSource == null) audioSource = gameObject.AddComponent<AudioSource>();
-            audioSource.pitch = 1.32f;
-            audioSource.PlayOneShot(canKazanmaSesi, 0.8f);
-            audioSource.pitch = 1f;
-        }
+        GameAudioManager.PlayRocketLaunch();
 
         if (player != null)
         {
@@ -607,6 +594,7 @@ public class GameManager : MonoBehaviour
         shieldTimer = 0f;
         if (shieldVisualObj != null) shieldVisualObj.SetActive(false);
         JumpDustEffect.SpawnJumpDust(impactPos);
+        GameAudioManager.PlayShieldBreak();
         return true;
     }
 
@@ -633,6 +621,7 @@ public class GameManager : MonoBehaviour
             hasShield = false;
             shieldTimer = 0f;
             if (shieldVisualObj != null) shieldVisualObj.SetActive(false);
+            GameAudioManager.PlayShieldBreak();
 
             if (player != null)
             {
@@ -808,6 +797,7 @@ public class GameManager : MonoBehaviour
     {
         isGameActive = false;
         globalPlatformSpeed = 0;
+        GameAudioManager.PlayLoseJingle();
 
         if (gameOverPanel != null) gameOverPanel.SetActive(true);
         if (pauseButton != null) pauseButton.SetActive(false);
@@ -1091,12 +1081,22 @@ public class GameManager : MonoBehaviour
 
     public void RestartGame()
     {
+        if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
+        {
+            ResumeGame();
+            return;
+        }
         Time.timeScale = 1;
         SceneManager.LoadScene(SceneManager.GetActiveScene().name);
     }
 
     public void GoToMenu()
     {
+        if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
+        {
+            MultiplayerManager.Instance.LeaveDuelAndReturnToMenu();
+            return;
+        }
         Time.timeScale = 1;
         SceneManager.LoadScene("MenuScene");
     }
