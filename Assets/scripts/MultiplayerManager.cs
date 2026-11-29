@@ -232,18 +232,25 @@ public class MultiplayerManager : MonoBehaviour
     private float remotePacketY = -1.5f;
     private float remotePacketVx = 0f;
     private float remotePacketVy = 0f;
+    private float remotePacketSendTime = 0f;
+    private float remoteClockOffset = 0f;
+    private bool remoteHasClockOffset = false;
+    private float remoteJumpAnimCooldown = 0f;
+    private float remoteSuperTrailTimer = 0f;
+    private float guestSmoothedClockError = 0f;
     private float remoteWorldYOffset = 0f;
     private bool remoteHasWorldYOffset = false;
     private float lastRemotePacketTime = 0f;
     private bool remoteRocketActive = false;
     private int remoteLastSeq = 0;
 
-    // Supabase Realtime WebSocket (25 Hz, ~50ms gecikme)
+    // Supabase Realtime WebSocket (30 Hz, 1-slot conflated kuyruk + Phoenix join onayı)
     private ClientWebSocket realtimeWs;
     private CancellationTokenSource wsCts;
     private readonly ConcurrentQueue<string> wsIncomingQueue = new ConcurrentQueue<string>();
     private volatile bool wsJoinedTopic = false;
-    private volatile bool wsSendBusy = false;
+    private int wsSendActiveFlag = 0;
+    private string pendingOutboundWsJson = null;
     private string wsConnectedRoomCode = string.Empty;
     private int wsMsgRefCounter = 1;
     private int localBroadcastSeq = 0;
@@ -253,6 +260,19 @@ public class MultiplayerManager : MonoBehaviour
     private bool prevLocalGroundedForNet = true;
     private bool pendingLocalJumpNet = false;
     private bool pendingWsRocketTrigger = false;
+    private float localJumpWindowTimer = 0f;
+    private float localRocketWindowTimer = 0f;
+    private int itemSyncPacketsRemaining = 0;
+    private int[] cachedCollectedItemsSnapshot = null;
+    private string cachedDeviceSecret = null;
+    private string cachedShortDeviceId = null;
+    private string cachedSelectedCharId = null;
+    private int lastHudMyScore = int.MinValue;
+    private int lastHudOppScore = int.MinValue;
+    private int lastHudDiff = int.MinValue;
+    private int lastOverheadHp = int.MinValue;
+    private string lastOverheadRawName = null;
+    private string lastOverheadUpperName = "RAKİP";
 
     // İki oyuncu arası ortak deterministik item senkronizasyonu (bir oyuncu alınca diğerinden anında silinir)
     private readonly HashSet<int> collectedDuelItemIds = new HashSet<int>();
@@ -389,7 +409,22 @@ public class MultiplayerManager : MonoBehaviour
             return;
 
         float dt = Time.deltaTime;
-        DuelMatchElapsedTime += dt;
+        if (!IsBotMatch && !IsHost && Mathf.Abs(guestSmoothedClockError) > 0.001f)
+        {
+            // Guest saatini Host saatine C1-sürekli hız ölçeklemeyle yaklaştır (hareketli platformlarda %0 sıçrama/titreme!)
+            float rateScale = Mathf.Clamp(1f + guestSmoothedClockError * 0.45f, 0.96f, 1.04f);
+            float appliedShift = (rateScale - 1f) * dt;
+            DuelMatchElapsedTime += dt * rateScale;
+            guestSmoothedClockError -= appliedShift;
+        }
+        else
+        {
+            DuelMatchElapsedTime += dt;
+        }
+
+        if (localJumpWindowTimer > 0f) localJumpWindowTimer -= Time.unscaledDeltaTime;
+        if (localRocketWindowTimer > 0f) localRocketWindowTimer -= Time.unscaledDeltaTime;
+        if (remoteJumpAnimCooldown > 0f) remoteJumpAnimCooldown -= Time.unscaledDeltaTime;
 
         if (opponentRocketTimer > 0f)
         {
@@ -418,7 +453,7 @@ public class MultiplayerManager : MonoBehaviour
         {
             EnsureRealtimeSocketConnected(CurrentRoomCode);
 
-            // Yerel zıplama anını yakala ki 40ms paketler arasında bile zıplama kaçmasın
+            // Yerel zıplama ve yere iniş anlarını yakala -> 0ms gecikmeyle ANINDA WebSocket paketi ateşle!
             GameManager gmLocal = GameManager.Instance;
             PlayerController pcLocal = (gmLocal != null && gmLocal.player != null) ? gmLocal.player.GetComponent<PlayerController>() : null;
             Rigidbody2D rbLocal = (gmLocal != null && gmLocal.player != null) ? gmLocal.player.GetComponent<Rigidbody2D>() : null;
@@ -428,24 +463,30 @@ public class MultiplayerManager : MonoBehaviour
                 if (prevLocalGroundedForNet && !nowGrounded && rbLocal != null && rbLocal.linearVelocity.y > 1.2f)
                 {
                     pendingLocalJumpNet = true;
+                    localJumpWindowTimer = 0.14f;
+                    wsBroadcastTimer = 0f;
+                }
+                else if (!prevLocalGroundedForNet && nowGrounded)
+                {
+                    wsBroadcastTimer = 0f;
                 }
                 prevLocalGroundedForNet = nowGrounded;
             }
 
-            // 1) Birincil Kanal: 25 Hz (her 0.04 sn) düşük gecikmeli (~50ms) Supabase Realtime WebSocket Broadcast!
+            // 1) Birincil Kanal: 30 Hz (her 0.033 sn) + olay anında 0ms anlık Supabase Realtime WebSocket Broadcast!
             wsBroadcastTimer -= Time.unscaledDeltaTime;
             if (wsBroadcastTimer <= 0f)
             {
-                wsBroadcastTimer = 0.04f;
+                wsBroadcastTimer = 0.033f;
                 SendGameplayWsBroadcast();
             }
 
-            // 2) İkincil Kanal: Oda skor/durum kaydı (ve WebSocket kapalıysa yedek konum senkronu)
-            bool wsLive = wsJoinedTopic && (Time.unscaledTime - lastWsPacketReceivedTime < 1.2f);
+            // 2) İkincil Kanal: WebSocket canlı akarken veritabanı kilitlenmesini ve HTTPS takılmalarını önlemek için 3.5 sn'de bir hafif kontrol!
+            bool wsLive = wsJoinedTopic && (Time.unscaledTime - lastWsPacketReceivedTime < 1.8f);
             syncPollingTimer -= Time.unscaledDeltaTime;
             if (syncPollingTimer <= 0f && !syncInFlight)
             {
-                syncPollingTimer = wsLive ? 0.75f : 0.08f;
+                syncPollingTimer = wsLive ? 3.5f : 0.10f;
                 StartCoroutine(SyncMatchStateRoutine());
             }
         }
@@ -462,25 +503,22 @@ public class MultiplayerManager : MonoBehaviour
         if (SceneManager.GetActiveScene().name != "SampleScene")
             return;
 
-        SyncBotSuperFeetPlatformCollisions(null);
+        SyncBotSuperFeetPlatformCollisions(PlatformMovement.ActivePlatforms);
     }
 
-    private void SyncBotSuperFeetPlatformCollisions(PlatformMovement[] platforms)
+    private void SyncBotSuperFeetPlatformCollisions(IReadOnlyList<PlatformMovement> platforms)
     {
-        if (botCollider == null || botRb == null) return;
-        if (platforms == null)
-        {
-            platforms = FindObjectsByType<PlatformMovement>(FindObjectsSortMode.None);
-        }
+        if (botCollider == null || botRb == null || platforms == null) return;
 
         bool botOneWay = botSuperFeetTimer > 0f && botSelfRocketTimer <= 0f;
         float botMinY = botCollider.bounds.min.y;
         bool rising = botRb.linearVelocity.y > 0.15f;
 
-        for (int i = 0; i < platforms.Length; i++)
+        for (int i = 0; i < platforms.Count; i++)
         {
-            if (platforms[i] == null) continue;
-            Collider2D pCol = platforms[i].GetComponent<Collider2D>();
+            PlatformMovement pm = platforms[i];
+            if (pm == null) continue;
+            Collider2D pCol = pm.GetComponent<Collider2D>();
             if (pCol == null) continue;
 
             bool ignoreForBot = botOneWay && (rising || botMinY < (pCol.bounds.max.y - 0.06f));
@@ -496,6 +534,8 @@ public class MultiplayerManager : MonoBehaviour
         if (!inActiveDuel) return;
         pendingLocalRocketTrigger = true;
         pendingWsRocketTrigger = true;
+        localRocketWindowTimer = 0.45f;
+        wsBroadcastTimer = 0f;
         if (!IsBotMatch) SendGameplayWsBroadcast();
     }
 
@@ -529,10 +569,13 @@ public class MultiplayerManager : MonoBehaviour
             {
                 recentLocalCollectedItems.RemoveAt(0);
             }
+            cachedCollectedItemsSnapshot = recentLocalCollectedItems.ToArray();
+            itemSyncPacketsRemaining = 8;
         }
 
         if (!IsBotMatch)
         {
+            wsBroadcastTimer = 0f;
             SendGameplayWsBroadcast();
         }
     }
@@ -1186,7 +1229,14 @@ public class MultiplayerManager : MonoBehaviour
 
     private IEnumerator JoinSpecificRoomRoutine(string code)
     {
-        if (lobbyStatusText != null) lobbyStatusText.text = $"'{code}' odasına bağlanılıyor...";
+        string normalizedCode = string.IsNullOrEmpty(code) ? string.Empty : code.Trim().ToUpperInvariant();
+        if (lobbyStatusText != null) lobbyStatusText.text = $"'{normalizedCode}' odasına bağlanılıyor...";
+
+        // HTTP RPC ile paralel olarak WebSocket TLS + Phoenix kanal bağlantısını şimdiden başlat (~600ms kazanç!)
+        if (!string.IsNullOrEmpty(normalizedCode))
+        {
+            EnsureRealtimeSocketConnected(normalizedCode);
+        }
 
         LeaderboardService lb = LeaderboardService.EnsureInstance();
         JoinRoomPayload payload = new JoinRoomPayload
@@ -1194,7 +1244,7 @@ public class MultiplayerManager : MonoBehaviour
             p_secret = GetDeviceSecret(),
             p_name = lb.CurrentUsername,
             p_char = CharacterShopData.GetSelectedCharacterId(),
-            p_room_code = code
+            p_room_code = normalizedCode
         };
 
         using (UnityWebRequest req = CreateRpcRequest("rpc_mp_join_room", JsonUtility.ToJson(payload)))
@@ -1202,6 +1252,7 @@ public class MultiplayerManager : MonoBehaviour
             yield return req.SendWebRequest();
             if (req.result != UnityWebRequest.Result.Success)
             {
+                CloseRealtimeSocket();
                 if (lobbyStatusText != null) lobbyStatusText.text = "Bağlantı hatası veya SQL tablosu eksik!";
                 yield break;
             }
@@ -1209,6 +1260,7 @@ public class MultiplayerManager : MonoBehaviour
             RoomStateResponse resp = JsonUtility.FromJson<RoomStateResponse>(req.downloadHandler.text);
             if (resp == null || !resp.success)
             {
+                CloseRealtimeSocket();
                 if (lobbyStatusText != null) lobbyStatusText.text = (resp != null && !string.IsNullOrEmpty(resp.message)) ? resp.message : "Oda bulunamadı veya dolu!";
                 yield break;
             }
@@ -1240,8 +1292,21 @@ public class MultiplayerManager : MonoBehaviour
         pendingLocalRocketTrigger = false;
         pendingWsRocketTrigger = false;
         pendingLocalJumpNet = false;
+        localJumpWindowTimer = 0f;
+        localRocketWindowTimer = 0f;
+        itemSyncPacketsRemaining = 0;
+        cachedCollectedItemsSnapshot = null;
         prevLocalGroundedForNet = true;
         opponentRocketTimer = 0f;
+
+        cachedDeviceSecret = GetDeviceSecret();
+        cachedShortDeviceId = cachedDeviceSecret.Length > 8 ? cachedDeviceSecret.Substring(0, 8) : cachedDeviceSecret;
+        cachedSelectedCharId = CharacterShopData.GetSelectedCharacterId();
+        lastHudMyScore = int.MinValue;
+        lastHudOppScore = int.MinValue;
+        lastHudDiff = int.MinValue;
+        lastOverheadHp = int.MinValue;
+        lastOverheadRawName = null;
 
         OpponentHealth = 3;
         OpponentScore = 0;
@@ -1259,6 +1324,12 @@ public class MultiplayerManager : MonoBehaviour
         remotePacketY = -1.5f;
         remotePacketVx = 0f;
         remotePacketVy = 0f;
+        remotePacketSendTime = 0f;
+        remoteClockOffset = 0f;
+        remoteHasClockOffset = false;
+        remoteJumpAnimCooldown = 0f;
+        remoteSuperTrailTimer = 0f;
+        guestSmoothedClockError = 0f;
         remoteWorldYOffset = 0f;
         remoteHasWorldYOffset = false;
         lastRemotePacketTime = Time.unscaledTime;
@@ -1267,6 +1338,7 @@ public class MultiplayerManager : MonoBehaviour
         remoteLastSeq = 0;
         localBroadcastSeq = 0;
         wsBroadcastTimer = 0f;
+        syncPollingTimer = 0.05f;
         collectedDuelItemIds.Clear();
         activeDuelItems.Clear();
         recentLocalCollectedItems.Clear();
@@ -1900,16 +1972,19 @@ public class MultiplayerManager : MonoBehaviour
         CloseRealtimeSocket();
         wsConnectedRoomCode = roomCode;
         wsJoinedTopic = false;
-        wsSendBusy = false;
+        Interlocked.Exchange(ref wsSendActiveFlag, 0);
+        Interlocked.Exchange(ref pendingOutboundWsJson, null);
         wsCts = new CancellationTokenSource();
         realtimeWs = new ClientWebSocket();
+        realtimeWs.Options.KeepAliveInterval = TimeSpan.FromSeconds(15);
         _ = ConnectAndReceiveWsAsync(realtimeWs, roomCode, wsCts.Token);
     }
 
     private void CloseRealtimeSocket()
     {
         wsJoinedTopic = false;
-        wsSendBusy = false;
+        Interlocked.Exchange(ref wsSendActiveFlag, 0);
+        Interlocked.Exchange(ref pendingOutboundWsJson, null);
         wsConnectedRoomCode = string.Empty;
 
         if (wsCts != null)
@@ -1940,7 +2015,6 @@ public class MultiplayerManager : MonoBehaviour
             string joinMsg = "{\"topic\":\"" + topic + "\",\"event\":\"phx_join\",\"payload\":{\"config\":{\"broadcast\":{\"self\":false,\"ack\":false}}},\"ref\":\"1\"}";
             byte[] joinBytes = Encoding.UTF8.GetBytes(joinMsg);
             await ws.SendAsync(new ArraySegment<byte>(joinBytes), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
-            wsJoinedTopic = true;
 
             byte[] buffer = new byte[4096];
             StringBuilder sb = new StringBuilder(1024);
@@ -1960,7 +2034,13 @@ public class MultiplayerManager : MonoBehaviour
 
                 if (sb.Length > 0)
                 {
-                    wsIncomingQueue.Enqueue(sb.ToString());
+                    string incoming = sb.ToString();
+                    // Phoenix sunucusu phx_join onayı (phx_reply: ok) dönmeden önce kanal hazır sayılmaz!
+                    if (!wsJoinedTopic && incoming.Contains("\"phx_reply\"") && incoming.Contains("\"ok\""))
+                    {
+                        wsJoinedTopic = true;
+                    }
+                    wsIncomingQueue.Enqueue(incoming);
                 }
             }
         }
@@ -1974,19 +2054,30 @@ public class MultiplayerManager : MonoBehaviour
     {
         ClientWebSocket ws = realtimeWs;
         CancellationTokenSource cts = wsCts;
-        if (ws == null || cts == null || ws.State != WebSocketState.Open || wsSendBusy)
+        if (ws == null || cts == null || ws.State != WebSocketState.Open)
             return;
 
-        wsSendBusy = true;
-        byte[] bytes = Encoding.UTF8.GetBytes(json);
-        _ = SendBytesAsync(ws, bytes, cts.Token);
+        // En güncel paketi 1-yuvalı conflated kuyruğa yaz (TCP meşgulken bile olay/roket paketi ASLA kaybolmaz!)
+        Interlocked.Exchange(ref pendingOutboundWsJson, json);
+        if (Interlocked.CompareExchange(ref wsSendActiveFlag, 1, 0) == 0)
+        {
+            _ = FlushWsOutboundLoopAsync(ws, cts.Token);
+        }
     }
 
-    private async Task SendBytesAsync(ClientWebSocket ws, byte[] bytes, CancellationToken ct)
+    private async Task FlushWsOutboundLoopAsync(ClientWebSocket ws, CancellationToken ct)
     {
         try
         {
-            await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+            while (ws != null && ws.State == WebSocketState.Open && !ct.IsCancellationRequested)
+            {
+                string nextJson = Interlocked.Exchange(ref pendingOutboundWsJson, null);
+                if (nextJson == null)
+                    break;
+
+                byte[] bytes = Encoding.UTF8.GetBytes(nextJson);
+                await ws.SendAsync(new ArraySegment<byte>(bytes), WebSocketMessageType.Text, true, ct).ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -1994,7 +2085,13 @@ public class MultiplayerManager : MonoBehaviour
         }
         finally
         {
-            wsSendBusy = false;
+            Interlocked.Exchange(ref wsSendActiveFlag, 0);
+            if (Volatile.Read(ref pendingOutboundWsJson) != null &&
+                ws != null && ws.State == WebSocketState.Open && !ct.IsCancellationRequested &&
+                Interlocked.CompareExchange(ref wsSendActiveFlag, 1, 0) == 0)
+            {
+                _ = FlushWsOutboundLoopAsync(ws, ct);
+            }
         }
     }
 
@@ -2027,18 +2124,32 @@ public class MultiplayerManager : MonoBehaviour
             vy = 0f;
         }
 
-        bool jumpedNow = pendingLocalJumpNet;
+        bool jumpedNow = pendingLocalJumpNet || localJumpWindowTimer > 0f;
         pendingLocalJumpNet = false;
 
-        bool trigRocket = pendingWsRocketTrigger;
+        bool trigRocket = pendingWsRocketTrigger || localRocketWindowTimer > 0f;
         pendingWsRocketTrigger = false;
 
-        string secret = GetDeviceSecret();
-        string shortId = secret.Length > 8 ? secret.Substring(0, 8) : secret;
+        if (string.IsNullOrEmpty(cachedShortDeviceId))
+        {
+            cachedDeviceSecret = GetDeviceSecret();
+            cachedShortDeviceId = cachedDeviceSecret.Length > 8 ? cachedDeviceSecret.Substring(0, 8) : cachedDeviceSecret;
+        }
+        if (string.IsNullOrEmpty(cachedSelectedCharId))
+        {
+            cachedSelectedCharId = CharacterShopData.GetSelectedCharacterId();
+        }
+
+        int[] itemsToSend = null;
+        if (itemSyncPacketsRemaining > 0 && cachedCollectedItemsSnapshot != null)
+        {
+            itemsToSend = cachedCollectedItemsSnapshot;
+            itemSyncPacketsRemaining--;
+        }
 
         WsStateData data = new WsStateData
         {
-            s = shortId,
+            s = cachedShortDeviceId,
             seq = ++localBroadcastSeq,
             t = DuelMatchElapsedTime,
             x = sendX,
@@ -2055,9 +2166,9 @@ public class MultiplayerManager : MonoBehaviour
             sh = gm != null && gm.HasShield,
             jmp = jumpedNow,
             nm = LeaderboardService.EnsureInstance().CurrentUsername,
-            ch = CharacterShopData.GetSelectedCharacterId(),
+            ch = cachedSelectedCharId,
             sd = SharedSeed,
-            ci = recentLocalCollectedItems.Count > 0 ? recentLocalCollectedItems.ToArray() : null
+            ci = itemsToSend
         };
 
         string topic = "realtime:duel_" + CurrentRoomCode;
@@ -2079,8 +2190,11 @@ public class MultiplayerManager : MonoBehaviour
             }
         }
 
-        string mySecret = GetDeviceSecret();
-        string myShortId = mySecret.Length > 8 ? mySecret.Substring(0, 8) : mySecret;
+        if (string.IsNullOrEmpty(cachedShortDeviceId))
+        {
+            cachedDeviceSecret = GetDeviceSecret();
+            cachedShortDeviceId = cachedDeviceSecret.Length > 8 ? cachedDeviceSecret.Substring(0, 8) : cachedDeviceSecret;
+        }
 
         while (wsIncomingQueue.TryDequeue(out string raw))
         {
@@ -2098,7 +2212,7 @@ public class MultiplayerManager : MonoBehaviour
             }
 
             WsStateData d = env != null && env.payload != null ? env.payload.payload : null;
-            if (d == null || d.s == myShortId)
+            if (d == null || d.s == cachedShortDeviceId)
                 continue;
 
             // Lobide bekleyen Host, karşı oyuncu odaya girip ilk paketi attığı anda 50ms içinde maça başlasın!
@@ -2177,10 +2291,37 @@ public class MultiplayerManager : MonoBehaviour
             LoadOpponentCornerSprites(OpponentCharId);
         }
 
-        // Guest cihazda maç saatini Host saatine yumuşakça hizala ki hareketli platformlar %100 aynı fazda kalsın
-        if (!IsHost && oppMatchTime > 0.1f && Mathf.Abs(DuelMatchElapsedTime - oppMatchTime) < 4.0f)
+        // Gönderici saati farkını asimetrik minimum filtreyle izle (Wi-Fi gecikme sıçramalarından etkilenmez!)
+        if (oppMatchTime > 0.05f)
         {
-            DuelMatchElapsedTime = Mathf.Lerp(DuelMatchElapsedTime, oppMatchTime + 0.045f, 0.08f);
+            float sampleOffset = Time.unscaledTime - oppMatchTime;
+            if (!remoteHasClockOffset)
+            {
+                remoteClockOffset = sampleOffset;
+                remoteHasClockOffset = true;
+            }
+            else
+            {
+                float alpha = sampleOffset < remoteClockOffset ? 0.25f : 0.03f;
+                remoteClockOffset = Mathf.Lerp(remoteClockOffset, sampleOffset, alpha);
+            }
+            remotePacketSendTime = oppMatchTime;
+        }
+
+        // Guest cihazda maç saati sapmasını doğrudan sıçratmadan yumuşak hata değişkenine aktar (Update'te %0 titremeyle eritilir)
+        if (!IsHost && oppMatchTime > 0.1f && Mathf.Abs(DuelMatchElapsedTime - oppMatchTime) < 4.5f)
+        {
+            float desiredGuestTime = oppMatchTime + 0.115f;
+            float rawErr = desiredGuestTime - DuelMatchElapsedTime;
+            if (DuelMatchElapsedTime < 0.45f && Mathf.Abs(rawErr) > 0.30f)
+            {
+                DuelMatchElapsedTime = desiredGuestTime;
+                guestSmoothedClockError = 0f;
+            }
+            else
+            {
+                guestSmoothedClockError = Mathf.Lerp(guestSmoothedClockError, rawErr, 0.18f);
+            }
         }
 
         OpponentHealth = Mathf.Clamp(hp, 0, 5);
@@ -2191,12 +2332,15 @@ public class MultiplayerManager : MonoBehaviour
         remoteRocketActive = rkt;
 
         int prevPlat = remotePacketPlatIdx;
-        if (jumped || (prevPlat >= 0 && platIdx < 0 && vy > 1.0f))
+        if ((jumped || (prevPlat >= 0 && platIdx < 0 && vy > 1.0f)) && remoteJumpAnimCooldown <= 0f)
         {
-            botVisualStretch = new Vector2(0.80f, 1.24f);
+            remoteJumpAnimCooldown = 0.20f;
+            botVisualStretch = sf ? new Vector2(0.70f, 1.38f) : new Vector2(0.80f, 1.24f);
             if (opponentAvatarObj != null)
             {
-                JumpDustEffect.SpawnJumpDust(opponentAvatarObj.transform.position + new Vector3(0f, -0.22f, 0f));
+                Vector3 dustPos = opponentAvatarObj.transform.position + new Vector3(0f, -0.22f, 0f);
+                if (sf) JumpDustEffect.SpawnSuperJumpBurst(dustPos);
+                else JumpDustEffect.SpawnJumpDust(dustPos);
             }
         }
         else if (prevPlat < 0 && platIdx >= 0 && !rkt)
@@ -2325,10 +2469,10 @@ public class MultiplayerManager : MonoBehaviour
         if (dt <= 0.0001f || Time.timeScale <= 0.01f)
             return;
 
-        PlatformMovement[] platforms = FindObjectsByType<PlatformMovement>(FindObjectsSortMode.None);
+        IReadOnlyList<PlatformMovement> platforms = PlatformMovement.ActivePlatforms;
 
         // İlk karede GameManager.Start() ilk platformu oluşturduktan hemen sonra botu da aynı başlangıç platformuna oturt
-        if (!botPlacedOnStartPlatform && platforms.Length > 0)
+        if (!botPlacedOnStartPlatform && platforms.Count > 0)
         {
             PlatformMovement startPlat = FindPlatformByIndex(0);
             if (startPlat == null)
@@ -2336,7 +2480,7 @@ public class MultiplayerManager : MonoBehaviour
                 GameManager gmInit = GameManager.Instance;
                 float refY = (gmInit != null && gmInit.player != null) ? gmInit.player.transform.position.y : -1.5f;
                 float bestStartDiff = 999f;
-                for (int i = 0; i < platforms.Length; i++)
+                for (int i = 0; i < platforms.Count; i++)
                 {
                     if (platforms[i] == null) continue;
                     float d = Mathf.Abs(platforms[i].transform.position.y - refY);
@@ -2406,8 +2550,8 @@ public class MultiplayerManager : MonoBehaviour
         bool botHasSuperFeet = botSuperFeetTimer > 0f;
         SyncBotSuperFeetPlatformCollisions(platforms);
 
-        // Uzay evresindeki düşen meteorları algıla (kaçınma ve güvenli platform seçimi için)
-        SpaceMeteorProjectile[] activeMeteors = FindObjectsByType<SpaceMeteorProjectile>(FindObjectsSortMode.None);
+        // Uzay evresindeki düşen meteorları sıfır GC ile algıla (kaçınma ve güvenli platform seçimi için)
+        IReadOnlyList<SpaceMeteorProjectile> activeMeteors = SpaceMeteorProjectile.ActiveMeteors;
 
         // Zemin & Köşe Tırmanma Kontrolü (Simetrik ve görsel corner_hang kutusuyla birebir uyumlu)
         Vector2 botCenterPos = opponentAvatarObj.transform.position;
@@ -2521,7 +2665,7 @@ public class MultiplayerManager : MonoBehaviour
                 // Roket bitmeden son 0.95 saniyede altındaki en güvenli platformun tam üstüne hizalan!
                 PlatformMovement landingTarget = null;
                 float bestRocketLandScore = -999f;
-                for (int i = 0; i < platforms.Length; i++)
+                for (int i = 0; i < platforms.Count; i++)
                 {
                     PlatformMovement p = platforms[i];
                     if (p == null) continue;
@@ -2839,7 +2983,7 @@ public class MultiplayerManager : MonoBehaviour
                     if (landPlat == null)
                     {
                         float bestLandScore = -999f;
-                        for (int i = 0; i < platforms.Length; i++)
+                        for (int i = 0; i < platforms.Count; i++)
                         {
                             PlatformMovement p = platforms[i];
                             if (p == null) continue;
@@ -2970,7 +3114,7 @@ public class MultiplayerManager : MonoBehaviour
             // Mevcut en yüksek güvenli platformun üstünde yeniden doğ
             PlatformMovement respawnPlat = null;
             float highestY = -999f;
-            for (int i = 0; i < platforms.Length; i++)
+            for (int i = 0; i < platforms.Count; i++)
             {
                 if (platforms[i] == null) continue;
                 float py = platforms[i].transform.position.y;
@@ -3068,7 +3212,7 @@ public class MultiplayerManager : MonoBehaviour
     }
 
     private PlatformMovement SelectBestUpperPlatformForBot(
-        PlatformMovement[] platforms,
+        IReadOnlyList<PlatformMovement> platforms,
         PlatformMovement standingPlat,
         Vector3 botPos,
         float botFeetY,
@@ -3077,7 +3221,7 @@ public class MultiplayerManager : MonoBehaviour
         float upwardSpeed,
         float gravityAccel,
         bool hasSuperFeet,
-        SpaceMeteorProjectile[] activeMeteors,
+        IReadOnlyList<SpaceMeteorProjectile> activeMeteors,
         out float chosenFlightTime)
     {
         chosenFlightTime = hasSuperFeet ? 0.62f : 0.48f;
@@ -3091,7 +3235,7 @@ public class MultiplayerManager : MonoBehaviour
         // Aynı platformda 2+ kez takıldıysa yandaki/hafif alttaki alternatif kaçış platformlarına da izin ver!
         float minAllowedDy = (standingPlat != null && botSamePlatFailCount >= 2) ? -0.45f : 0.28f;
 
-        for (int i = 0; i < platforms.Length; i++)
+        for (int i = 0; i < platforms.Count; i++)
         {
             PlatformMovement p = platforms[i];
             if (p == null || p == standingPlat) continue;
@@ -3119,7 +3263,7 @@ public class MultiplayerManager : MonoBehaviour
             float pathBlockPenalty = 0f;
             if (!hasSuperFeet && !directlyOverhead && dyTop > 0.55f)
             {
-                for (int k = 0; k < platforms.Length; k++)
+                for (int k = 0; k < platforms.Count; k++)
                 {
                     PlatformMovement midP = platforms[k];
                     if (midP == null || midP == p || midP == standingPlat) continue;
@@ -3148,7 +3292,7 @@ public class MultiplayerManager : MonoBehaviour
 
             // 1-adım ileri bakış (Lookahead): Bu platformun üstünde devam eden başka bir platform var mı?
             bool hasNextStepUp = false;
-            for (int j = 0; j < platforms.Length; j++)
+            for (int j = 0; j < platforms.Count; j++)
             {
                 PlatformMovement p2 = platforms[j];
                 if (p2 == null || p2 == p || p2 == standingPlat) continue;
@@ -3193,7 +3337,7 @@ public class MultiplayerManager : MonoBehaviour
     }
 
     private static PlatformMovement FindOverheadSolidBlocker(
-        PlatformMovement[] platforms,
+        IReadOnlyList<PlatformMovement> platforms,
         PlatformMovement ignorePlat,
         float botX,
         float botY,
@@ -3203,7 +3347,7 @@ public class MultiplayerManager : MonoBehaviour
         PlatformMovement lowestBlocker = null;
         float lowestY = 999f;
 
-        for (int i = 0; i < platforms.Length; i++)
+        for (int i = 0; i < platforms.Count; i++)
         {
             PlatformMovement p = platforms[i];
             if (p == null || p == ignorePlat) continue;
@@ -3253,16 +3397,16 @@ public class MultiplayerManager : MonoBehaviour
         return Mathf.Abs(dx) <= maxReachX;
     }
 
-    private static bool IsThreatenedByMeteor(float x, float y, SpaceMeteorProjectile[] meteors)
+    private static bool IsThreatenedByMeteor(float x, float y, IReadOnlyList<SpaceMeteorProjectile> meteors)
     {
         return IsThreatenedByMeteor(x, y, meteors, out _);
     }
 
-    private static bool IsThreatenedByMeteor(float x, float y, SpaceMeteorProjectile[] meteors, out float threatX)
+    private static bool IsThreatenedByMeteor(float x, float y, IReadOnlyList<SpaceMeteorProjectile> meteors, out float threatX)
     {
         threatX = 0f;
-        if (meteors == null || meteors.Length == 0) return false;
-        for (int i = 0; i < meteors.Length; i++)
+        if (meteors == null || meteors.Count == 0) return false;
+        for (int i = 0; i < meteors.Count; i++)
         {
             if (meteors[i] == null) continue;
             Vector3 mp = meteors[i].transform.position;
@@ -3314,16 +3458,7 @@ public class MultiplayerManager : MonoBehaviour
 
     private static PlatformMovement FindPlatformByIndex(int index)
     {
-        if (index < 0) return null;
-        PlatformMovement[] all = FindObjectsByType<PlatformMovement>(FindObjectsSortMode.None);
-        for (int i = 0; i < all.Length; i++)
-        {
-            if (all[i] != null && all[i].PlatformIndex == index)
-            {
-                return all[i];
-            }
-        }
-        return null;
+        return PlatformMovement.TryGetByIndex(index);
     }
 
     private static float GetPlatformStandingY(PlatformMovement plat)
@@ -3363,7 +3498,11 @@ public class MultiplayerManager : MonoBehaviour
 
         Camera cam = Camera.main;
         float wrapT = (cam != null ? (cam.orthographicSize * cam.aspect) : 2.55f) + 0.45f;
-        float age = Mathf.Clamp(Time.unscaledTime - lastRemotePacketTime, 0f, 0.22f);
+
+        // Gönderici saati bazlı jitter-bağışık yaş hesabı (gecikmeli paket geldiğinde hedef geri sıçramaz!)
+        float age = (remoteHasClockOffset && remotePacketSendTime > 0.05f)
+            ? Mathf.Clamp((Time.unscaledTime - remoteClockOffset) - remotePacketSendTime, 0f, 0.20f)
+            : Mathf.Clamp(Time.unscaledTime - lastRemotePacketTime, 0f, 0.20f);
 
         Vector2 desiredPos;
         Vector2 desiredVel;
@@ -3412,7 +3551,7 @@ public class MultiplayerManager : MonoBehaviour
         }
         else
         {
-            // Havadayken: Son ağ paketinden itibaren age süresi kadar parabolik yerçekimi ilerlet
+            // Havadayken: Gönderici saatinden itibaren age süresi kadar parabolik yerçekimi ilerlet
             float speedRatio = (GameManager.globalPlatformSpeed > 0f) ? (GameManager.globalPlatformSpeed / 1.7f) : 1f;
             speedRatio = Mathf.Clamp(speedRatio, 1f, 1.41f);
             float g = 14.715f * speedRatio;
@@ -3422,11 +3561,11 @@ public class MultiplayerManager : MonoBehaviour
             float predY = mappedStartY + (remotePacketVy * age) - (0.5f * g * age * age);
             float predVy = remotePacketVy - (g * age);
 
-            // Aşağı inerken platformun içine gömülmeyi önle
+            // Aşağı inerken platformun içine gömülmeyi önle (Sıfır GC statik liste!)
             if (predVy <= 0.05f)
             {
-                PlatformMovement[] allPlats = FindObjectsByType<PlatformMovement>(FindObjectsSortMode.None);
-                for (int i = 0; i < allPlats.Length; i++)
+                IReadOnlyList<PlatformMovement> allPlats = PlatformMovement.ActivePlatforms;
+                for (int i = 0; i < allPlats.Count; i++)
                 {
                     PlatformMovement pm = allPlats[i];
                     if (pm == null) continue;
@@ -3452,6 +3591,17 @@ public class MultiplayerManager : MonoBehaviour
             }
         }
 
+        // Online rakip Kuş Ayağı ile yükselirken de parıltı izini göster
+        if (OpponentSuperFeet && !remoteRocketActive && desiredVel.y > 0.8f)
+        {
+            remoteSuperTrailTimer -= dt;
+            if (remoteSuperTrailTimer <= 0f)
+            {
+                remoteSuperTrailTimer = 0.055f;
+                JumpDustEffect.SpawnSuperJumpTrail(opponentAvatarObj.transform.position + new Vector3(0f, -0.22f, 0f));
+            }
+        }
+
         // Gerçek Ekran Sarma (sol kenardan çıkıp sağdan girme) haricinde ASLA ışınlanma yapma!
         float rawXGap = desiredPos.x - remoteRenderPos.x;
         if (Mathf.Abs(rawXGap) > wrapT * 1.30f)
@@ -3460,13 +3610,19 @@ public class MultiplayerManager : MonoBehaviour
             remoteSmoothVel.x = 0f;
         }
 
-        // 1) Feed-Forward hız ilerletmesi: Platform üstündeyken platformla milimetrik aynı hızda iner ve kayar (%0 gecikme!)
+        // 1) Saf Feed-Forward hız adımı: Platform üstündeyken platformla milimetrik aynı hızda iner ve kayar (%0 gecikme!)
         remoteRenderPos += desiredVel * dt;
         remoteRenderPos.x = WrapCoordX(remoteRenderPos.x, wrapT);
 
-        // 2) Kalan hata farkını yumuşakça sıfırla (maxSpeed sınırı sayesinde ani paket farkında bile ışınlanmaz, akarak yetişir!)
-        float smoothTime = (remotePacketPlatIdx >= 0 && !remoteRocketActive) ? 0.036f : 0.046f;
-        remoteRenderPos = Vector2.SmoothDamp(remoteRenderPos, desiredPos, ref remoteSmoothVel, smoothTime, 16.5f, dt);
+        // 2) Hız-sınırlı pürüzsüz hata sönümleme (SmoothDamp çift-entegrasyon salınımı olmadan ipek gibi yakınsar!)
+        Vector2 posErr = desiredPos - remoteRenderPos;
+        float errMag = posErr.magnitude;
+        if (errMag > 0.0005f)
+        {
+            float corrGain = (remotePacketPlatIdx >= 0 && !remoteRocketActive) ? 18f : 14f;
+            float maxStep = Mathf.Min(errMag, Mathf.Min(13.5f, errMag * corrGain) * dt);
+            remoteRenderPos += (posErr / errMag) * maxStep;
+        }
 
         OpponentTargetPos = desiredPos;
         opponentAvatarObj.transform.position = new Vector3(remoteRenderPos.x, remoteRenderPos.y, 0f);
@@ -3504,17 +3660,22 @@ public class MultiplayerManager : MonoBehaviour
             // Karakter yön değiştirip esnerken üstteki piksel isim + kalp-can rozeti 1:1 sabit ve düz okunur kalsın
             opponentOverheadRoot.localScale = new Vector3((opponentFacing / 1.805f) / sx, (1f / 1.422f) / sy, 1f);
 
-            string upperName = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
-            string hpStr = OpponentHealth.ToString();
+            if (lastOverheadRawName != OpponentName)
+            {
+                lastOverheadRawName = OpponentName;
+                lastOverheadUpperName = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
+                if (opponentNameTagTmp != null) opponentNameTagTmp.text = lastOverheadUpperName;
+                if (opponentNameShadowTmp != null) opponentNameShadowTmp.text = lastOverheadUpperName;
+                if (duelOppNameTmp != null) duelOppNameTmp.text = lastOverheadUpperName;
+            }
 
-            if (opponentNameTagTmp != null && opponentNameTagTmp.text != upperName)
-                opponentNameTagTmp.text = upperName;
-            if (opponentNameShadowTmp != null && opponentNameShadowTmp.text != upperName)
-                opponentNameShadowTmp.text = upperName;
-            if (opponentHealthNumTmp != null && opponentHealthNumTmp.text != hpStr)
-                opponentHealthNumTmp.text = hpStr;
-            if (opponentHealthShadowTmp != null && opponentHealthShadowTmp.text != hpStr)
-                opponentHealthShadowTmp.text = hpStr;
+            if (lastOverheadHp != OpponentHealth)
+            {
+                lastOverheadHp = OpponentHealth;
+                string hpStr = OpponentHealth.ToString();
+                if (opponentHealthNumTmp != null) opponentHealthNumTmp.text = hpStr;
+                if (opponentHealthShadowTmp != null) opponentHealthShadowTmp.text = hpStr;
+            }
         }
 
         UpdateOpponentPowerUpVisuals();
@@ -3652,12 +3813,7 @@ public class MultiplayerManager : MonoBehaviour
         int myScore = Mathf.RoundToInt(GameManager.currentScore);
         int oppScore = OpponentScore;
 
-        // Rakip ismi veya kostümü sonradan güncellendiyse tazele
-        if (duelOppNameTmp != null)
-        {
-            string oppUpper = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
-            if (duelOppNameTmp.text != oppUpper) duelOppNameTmp.text = oppUpper;
-        }
+        // Rakip kostümü sonradan güncellendiyse tazele
         if (duelOppAvatarImg != null && duelLoadedOppCharId != OpponentCharId && !string.IsNullOrEmpty(OpponentCharId))
         {
             duelLoadedOppCharId = OpponentCharId;
@@ -3673,7 +3829,7 @@ public class MultiplayerManager : MonoBehaviour
             duelOppAvatarImg.color = !OpponentAlive ? new Color(0.45f, 0.45f, 0.52f, 0.80f) : Color.white;
         }
 
-        // Skor renkleri (Öndeki oyuncunun skoru altın sarısı parlar)
+        // Skor renkleri & sıfır-GC metin tazeleme (yalnızca skor değiştiğinde ToString çağrılır!)
         bool iLead = myScore > oppScore + 2;
         bool oppLeads = oppScore > myScore + 2;
         Color leadGold = new Color(1.00f, 0.91f, 0.38f, 1f);
@@ -3681,12 +3837,20 @@ public class MultiplayerManager : MonoBehaviour
 
         if (duelMyStatusText != null)
         {
-            duelMyStatusText.text = myScore.ToString();
+            if (lastHudMyScore != myScore)
+            {
+                lastHudMyScore = myScore;
+                duelMyStatusText.text = myScore.ToString();
+            }
             duelMyStatusText.color = localEliminated ? elimTint : (iLead ? leadGold : Color.white);
         }
         if (duelOppStatusText != null)
         {
-            duelOppStatusText.text = oppScore.ToString();
+            if (lastHudOppScore != oppScore)
+            {
+                lastHudOppScore = oppScore;
+                duelOppStatusText.text = oppScore.ToString();
+            }
             duelOppStatusText.color = !OpponentAlive ? elimTint : (oppLeads ? leadGold : Color.white);
         }
 
@@ -3720,15 +3884,16 @@ public class MultiplayerManager : MonoBehaviour
                 duelOppHeartImgs[i].color = (i < oppHealth) ? Color.white : lostHeartCol;
         }
 
-        // Canlı Puan Farkı Rozeti (+Δ / -Δ)
+        // Canlı Puan Farkı Rozeti (+Δ / -Δ, yalnızca fark değiştiğinde string üretir)
         int diff = myScore - oppScore;
         if (duelDeltaPillObj != null && duelDeltaTmp != null)
         {
             bool showDelta = Mathf.Abs(diff) >= 3;
             if (duelDeltaPillObj.activeSelf != showDelta)
                 duelDeltaPillObj.SetActive(showDelta);
-            if (showDelta)
+            if (showDelta && lastHudDiff != diff)
             {
+                lastHudDiff = diff;
                 if (diff > 0)
                 {
                     duelDeltaTmp.text = $"+{diff}";
