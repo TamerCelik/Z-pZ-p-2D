@@ -2434,6 +2434,12 @@ MonoBehaviour:
   maxHorizontalStep: 2.4
   baslangicHareketSans: 0.1
   maksimumHareketSans: 0.6
+  springSpawnChance: 0.15
+  breakableSpawnChance: 0.2
+  trampolineIdleSprite: {fileID: 21300000, guid: 82025043983216e4dbc6a6805bc1d02e, type: 3}
+  trampolineJumpSprite: {fileID: 6018414194862253689, guid: 5f67602c85a27a847aed4d15b8e0339e, type: 3}
+  breakableHitSprite: {fileID: 4624569668062661555, guid: 666cdca5ea5798c4c83a4ef4b87d64c4, type: 3}
+  breakableBrokenSprite: {fileID: -4784554060977693878, guid: a766483fddea6b64f827838e089d1970, type: 3}
   heartSprite: {fileID: -7097123367695304140, guid: 9b209cf11f1001043b6096ef02d28481, type: 3}
   heartSpawnChance: 0.015
   minPlatformsBetweenHearts: 20

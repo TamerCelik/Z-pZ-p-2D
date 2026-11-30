@@ -46,6 +46,29 @@ public class PlatformSpawner : MonoBehaviour
     [Tooltip("1000 puanda ulaşılan maksimum hareketli platform şansı (%60)")]
     public float maksimumHareketSans = 0.60f;
 
+    [Header("Özel Platform Çeşitleri (Trambolin & Kırılan)")]
+    [Tooltip("Platform üzerinde trambolin/yay belirme şansı (%15)")]
+    [Range(0f, 1f)]
+    public float springSpawnChance = 0.15f;
+
+    [Tooltip("Kırılan/çatlak platform çıkma şansı (%20)")]
+    [Range(0f, 1f)]
+    public float breakableSpawnChance = 0.20f;
+
+    [Tooltip("Trambolin boşta durma sprite'ı")]
+    public Sprite trampolineIdleSprite;
+
+    [Tooltip("Trambolin zıplama sprite'ı")]
+    public Sprite trampolineJumpSprite;
+
+    [Tooltip("Kırılan platform çatlak sprite'ı (opsiyonel)")]
+    public Sprite breakableHitSprite;
+
+    [Tooltip("Kırılan platform parçalanma sprite'ı (opsiyonel)")]
+    public Sprite breakableBrokenSprite;
+
+    private bool lastWasBreakable = false;
+
     [Header("Nadir Can İkonu (1000+ Skor Ödülü)")]
     [Tooltip("Can ikonu sprite'ı")]
     public Sprite heartSprite;
@@ -299,6 +322,7 @@ public class PlatformSpawner : MonoBehaviour
         float currentMovingChance = Mathf.Lerp(baslangicHareketSans, maksimumHareketSans, progress);
 
         PlatformMovement pm = lastSpawnedPlatform.GetComponent<PlatformMovement>();
+        bool isMoving = false;
         if (pm != null)
         {
             if (isDuelDeterministic)
@@ -312,6 +336,7 @@ public class PlatformSpawner : MonoBehaviour
 
             if (!isFirstPlatform && NextLayoutValue() < currentMovingChance)
             {
+                isMoving = true;
                 float randomSpeed = NextLayoutRange(1.6f, 2.3f);
                 float randomDist = NextLayoutRange(0.6f, 1.0f);
                 pm.SetupMovement(true, randomSpeed, randomDist);
@@ -340,11 +365,37 @@ public class PlatformSpawner : MonoBehaviour
         }
 
         // İlk doğuş platformu dışında güçlendirme (Kalkan / Roket / Kuş Ayağı) veya coin meyvesi üret
+        bool spawnedPowerUp = false;
         if (!isFirstPlatform)
         {
             int duelItemId = isDuelDeterministic ? currentPlatformIndex : -1;
-            bool spawnedPowerUp = TrySpawnPlatformPowerUp(lastSpawnedPlatform, spawnedHeart, isDuelDeterministic, itemScoreRef, duelItemId);
+            spawnedPowerUp = TrySpawnPlatformPowerUp(lastSpawnedPlatform, spawnedHeart, isDuelDeterministic, itemScoreRef, duelItemId);
             TrySpawnPlatformCoin(lastSpawnedPlatform, spawnedHeart || spawnedPowerUp, isDuelDeterministic, itemScoreRef, duelItemId);
+        }
+
+        // Özel Platform Türleri Belirleme (İlk 3 platform her zaman sabit ve güvenlidir)
+        if (!isFirstPlatform && currentPlatformIndex >= 3)
+        {
+            // 1. Kırılan Platform: İki kırılan platform üst üste gelemez, hareketli olanlar kırılan yapılmaz
+            if (!isMoving && !lastWasBreakable && !spawnedHeart && !spawnedPowerUp && NextLayoutValue() < breakableSpawnChance)
+            {
+                MakePlatformBreakable(lastSpawnedPlatform);
+                lastWasBreakable = true;
+            }
+            else
+            {
+                lastWasBreakable = false;
+
+                // 2. Trambolin / Yay Platformu: Kırılan veya üzerinde item olan platforma konmaz
+                if (!spawnedHeart && !spawnedPowerUp && NextLayoutValue() < springSpawnChance)
+                {
+                    SpawnTrampoline(lastSpawnedPlatform);
+                }
+            }
+        }
+        else
+        {
+            lastWasBreakable = false;
         }
 
         // Bir sonraki platform için güvenli ve rahat dikey mesafe belirle (1.6f - 2.1f)
@@ -667,5 +718,81 @@ public class PlatformSpawner : MonoBehaviour
         {
             MultiplayerManager.Instance.RegisterDuelItem(duelItemId, heartObj);
         }
+    }
+
+    /// <summary>
+    /// Platformu kırılan / çatlak platform haline getirir.
+    /// Karakter bastığında hafif titrer ve kısa süre sonra kırılarak düşer.
+    /// </summary>
+    void MakePlatformBreakable(GameObject platform)
+    {
+        if (platform == null) return;
+
+        BreakablePlatform bp = platform.AddComponent<BreakablePlatform>();
+        bp.brokenSprite = breakableBrokenSprite;
+
+        SpriteRenderer sr = platform.GetComponent<SpriteRenderer>();
+        if (sr != null)
+        {
+            if (breakableHitSprite != null)
+            {
+                sr.sprite = breakableHitSprite;
+            }
+            else
+            {
+                // Görsel olarak oyuncunun kırılabilir olduğunu anlayabilmesi için sıcak çatlak/ahşap tonu
+                sr.color = new Color(1f, 0.78f, 0.65f, 1f);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Platformun üzerine trambolin / yay yerleştirir.
+    /// Karakter üzerine bastığında süper zıplama ile fırlar.
+    /// </summary>
+    void SpawnTrampoline(GameObject platform)
+    {
+        if (platform == null) return;
+
+        GameObject trampObj = new GameObject("Trampoline");
+
+        // Platformun üst yüzeyini hesapla
+        Collider2D col = platform.GetComponent<Collider2D>();
+        float surfaceY = (col != null) ? col.bounds.max.y : (platform.transform.position.y + 0.35f);
+
+        // Platformun tam ortasında ve üst yüzeyinde dursun
+        trampObj.transform.position = new Vector3(platform.transform.position.x, surfaceY + 0.15f, 0f);
+
+        SpriteRenderer sr = trampObj.AddComponent<SpriteRenderer>();
+        if (trampolineIdleSprite != null)
+        {
+            sr.sprite = trampolineIdleSprite;
+        }
+        sr.sortingOrder = 4; // Platformun üstünde net görünsün
+
+        // Trambolin bileşeni
+        SpringTrampoline spring = trampObj.AddComponent<SpringTrampoline>();
+        spring.idleSprite = trampolineIdleSprite;
+        spring.jumpSprite = trampolineJumpSprite;
+        spring.bounceMultiplier = 1.95f;
+
+        // Tetikleyici (Trigger) Collider
+        BoxCollider2D boxCol = trampObj.AddComponent<BoxCollider2D>();
+        boxCol.isTrigger = true;
+        boxCol.size = new Vector2(0.28f, 0.22f);
+        boxCol.offset = new Vector2(0f, 0.05f);
+
+        // Trambolini platforma bağla (Platform hareket ederse onunla gitsin)
+        trampObj.transform.SetParent(platform.transform, true);
+
+        // Dünyada uygun boyutta görünmesi için (~0.65 birim genişlik)
+        Vector3 parentScale = platform.transform.lossyScale;
+        float targetWidth = 0.65f;
+        float targetHeight = 0.65f;
+        trampObj.transform.localScale = new Vector3(
+            targetWidth / Mathf.Max(0.01f, Mathf.Abs(parentScale.x)),
+            targetHeight / Mathf.Max(0.01f, Mathf.Abs(parentScale.y)),
+            1f
+        );
     }
 }
