@@ -1851,10 +1851,10 @@ MonoBehaviour:
   coyoteTime: 0.15
   jumpBufferTime: 0.15
   controlMode: 0
-  tiltSensitivity: 3
   leftButtonObj: {fileID: 1267347716}
   rightButtonObj: {fileID: 182841777}
   jumpButtonObj: {fileID: 1170837144}
+  bottomBarObj: {fileID: 0}
   ayakNoktasi: {fileID: 921172664}
   ayakCapi: 0.3
   zeminKatmani:
@@ -2443,6 +2443,15 @@ MonoBehaviour:
   heartSprite: {fileID: -7097123367695304140, guid: 9b209cf11f1001043b6096ef02d28481, type: 3}
   heartSpawnChance: 0.015
   minPlatformsBetweenHearts: 20
+  rocketSpawnChance: 0.036
+  minPlatformsBetweenRockets: 22
+  rocketMinScore: 120
+  shieldSpawnChance: 0.018
+  minPlatformsBetweenShields: 38
+  shieldMinScore: 180
+  superFeetSpawnChance: 0.032
+  minPlatformsBetweenSuperFeet: 28
+  superFeetMinScore: 120
   coinSpawnChance: 0.25
   minPlatformsBetweenCoins: 6
   rareFruitScoreThreshold: 1000
@@ -3279,6 +3288,13 @@ MonoBehaviour:
   platformMesafeAyari: 0.08
   coinText: {fileID: 2100000011}
   tusYeriButonText: {fileID: 2110000009}
+  continueCost: 50
+  shieldDuration: 12
+  superFeetDuration: 12
+  superFeetJumpMultiplier: 1.82
+  rocketBoostDuration: 3.2
+  rocketSpeedMultiplier: 3.1
+  rocketTargetY: 1.15
 --- !u!4 &1420372954
 Transform:
   m_ObjectHideFlags: 0
@@ -6421,7 +6437,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0.5}
   m_AnchorMax: {x: 0, y: 0.5}
-  m_AnchoredPosition: {x: 160, y: 353}
+  m_AnchoredPosition: {x: 160, y: 349.24}
   m_SizeDelta: {x: 33.3281, y: 29.0872}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &2100000008
@@ -6478,7 +6494,7 @@ RectTransform:
   m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
   m_AnchorMin: {x: 0, y: 0}
   m_AnchorMax: {x: 1, y: 1}
-  m_AnchoredPosition: {x: 147, y: 351.45993}
+  m_AnchoredPosition: {x: 149.7, y: 347.7}
   m_SizeDelta: {x: -8, y: -74}
   m_Pivot: {x: 0.5, y: 0.5}
 --- !u!114 &2100000011
