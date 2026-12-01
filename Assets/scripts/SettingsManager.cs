@@ -51,12 +51,14 @@ public class SettingsManager : MonoBehaviour
             }
             ayarlarPaneli.SetActive(true);
             kawaiiControlSelector.RefreshVisuals(KawaiiControlSelectorUI.GetNormalizedControlMode());
+            GameAudioManager.SetSettingsMusicActive(true);
         }
     }
 
     public void PaneliKapat()
     {
         if (ayarlarPaneli != null) ayarlarPaneli.SetActive(false);
+        GameAudioManager.SetSettingsMusicActive(false);
     }
 
     public void SesAyarla(float yeniSes)

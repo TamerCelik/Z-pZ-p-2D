@@ -250,6 +250,7 @@ public class GameManager : MonoBehaviour
         if (pausePanel != null) pausePanel.SetActive(true);
         if (pauseButton != null) pauseButton.SetActive(false);
         if (ayarlarSubPanel != null) ayarlarSubPanel.SetActive(false);
+        GameAudioManager.SetSettingsMusicActive(false);
 
         // Ses ve kontrol metinlerini hazırla
         float kayitliSes = PlayerPrefs.GetFloat("OyunSesi", 1f);
@@ -275,6 +276,7 @@ public class GameManager : MonoBehaviour
 
         if (pausePanel != null) pausePanel.SetActive(false);
         if (ayarlarSubPanel != null) ayarlarSubPanel.SetActive(false);
+        GameAudioManager.SetSettingsMusicActive(false);
         if (pauseButton != null && !MultiplayerManager.IsSpectating) pauseButton.SetActive(true);
 
         // Kontrol moduna göre butonları tazele
@@ -302,12 +304,14 @@ public class GameManager : MonoBehaviour
             }
             ayarlarSubPanel.SetActive(true);
             kawaiiControlSelector.RefreshVisuals(KawaiiControlSelectorUI.GetNormalizedControlMode());
+            GameAudioManager.SetSettingsMusicActive(true);
         }
     }
 
     public void CloseSettingsSubPanel()
     {
         if (ayarlarSubPanel != null) ayarlarSubPanel.SetActive(false);
+        GameAudioManager.SetSettingsMusicActive(false);
     }
 
     public void SetVolume(float volume)
