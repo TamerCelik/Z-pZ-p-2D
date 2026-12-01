@@ -41,6 +41,7 @@ public class GameAudioManager : MonoBehaviour
     private float duckMultiplier = 1f;
     private float duckTimer = 0f;
     private bool shopMusicActive = false;
+    private bool settingsMusicActive = false;
     private int lastStageBucket = 0;
 
     // Prosedürel Retro Kawaii 8-bit SFX Kütüphanesi
@@ -150,6 +151,7 @@ public class GameAudioManager : MonoBehaviour
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         shopMusicActive = false;
+        settingsMusicActive = false;
         lastStageBucket = 0;
         duckTimer = 0f;
         duckMultiplier = 1f;
@@ -341,6 +343,10 @@ public class GameAudioManager : MonoBehaviour
 
     private AudioClip GetDesiredOverrideClip(string sceneName)
     {
+        if (settingsMusicActive && bgmMenuClip != null)
+        {
+            return bgmMenuClip;
+        }
         if (sceneName == "MenuScene")
         {
             return shopMusicActive ? bgmShopClip : bgmMenuClip;
@@ -380,6 +386,11 @@ public class GameAudioManager : MonoBehaviour
     public static void SetShopMusicActive(bool active)
     {
         EnsureInstance().shopMusicActive = active;
+    }
+
+    public static void SetSettingsMusicActive(bool active)
+    {
+        EnsureInstance().settingsMusicActive = active;
     }
 
     public static void PlayButtonClick()
