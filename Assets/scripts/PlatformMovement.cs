@@ -135,7 +135,7 @@ public class PlatformMovement : MonoBehaviour
         if (platformCollider == null) return;
 
         bool enableOneWay = GameManager.Instance != null
-            && GameManager.Instance.IsSuperFeetActive
+            && (GameManager.IsEasyMode || GameManager.Instance.IsSuperFeetActive)
             && !GameManager.Instance.IsRocketBoosting;
 
         if (enableOneWay)
