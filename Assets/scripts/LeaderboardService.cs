@@ -234,7 +234,7 @@ public class LeaderboardService : MonoBehaviour
     {
         string[] prefixes =
         {
-            "ZipZip", "Bulut", "Yildiz", "Uzay", "Mochi", "Roket", "Pembe", "Piksel",
+            "Sky", "Bulut", "Yildiz", "Uzay", "Mochi", "Roket", "Pembe", "Piksel",
             "Turbo", "Galaksi", "Seker", "Kiraz", "Ananas", "Pofuduk", "Yayli", "Minik"
         };
         string[] nouns =

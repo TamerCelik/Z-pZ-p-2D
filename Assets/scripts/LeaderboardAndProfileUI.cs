@@ -496,7 +496,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         profileModalSelfieOverlayImg.preserveAspect = true;
         avSelfie.SetActive(false);
 
-        profileModalCurrentNameText = CreateLabel(heroBox.transform, "CurrentName", "ZipZipOyuncu",
+        profileModalCurrentNameText = CreateLabel(heroBox.transform, "CurrentName", "Skybound",
             new Vector2(0.36f, 0.62f), new Vector2(0.96f, 0.92f), 14f, 24f, TextAlignmentOptions.Left, new Color(0.18f, 0.14f, 0.10f, 1f), false);
 
         GameObject badgeObj = CreateUIObject("StatusBadge", heroBox.transform);
@@ -694,7 +694,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         myRankAvatarImg = myAvObj.AddComponent<Image>();
         myRankAvatarImg.preserveAspect = true;
 
-        myRankRowText = CreateLabel(footer.transform, "MyRankName", "ZipZipOyuncu",
+        myRankRowText = CreateLabel(footer.transform, "MyRankName", "Skybound",
             new Vector2(0.165f, 0.50f), new Vector2(0.69f, 0.92f), 10.5f, 16.5f, TextAlignmentOptions.Left, Color.white, true);
 
         myRankScoreText = CreateLabel(footer.transform, "MyRankScore", "KOLAY: #- (0) | ZOR: #- (0)",
