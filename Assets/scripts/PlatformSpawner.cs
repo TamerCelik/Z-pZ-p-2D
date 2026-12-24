@@ -287,9 +287,20 @@ public class PlatformSpawner : MonoBehaviour
         float deterministicScore = isDuelDeterministic ? (currentPlatformIndex * 7.6f) : GameManager.currentScore;
 
         Vector2 spawnPos = new Vector2(chosenX, transform.position.y);
-        GameObject selectedPrefab = isDuelDeterministic
-            ? SelectDeterministicDuelPrefab(deterministicScore)
-            : SelectPlatformPrefabForCurrentCycle();
+        GameObject selectedPrefab;
+        if (isFirstPlatform)
+        {
+            // İlk doğuş platformu önceki maçta Uzay'da ölünmüş olsa bile daima Sabah (0 skor) platformu olsun!
+            selectedPrefab = isDuelDeterministic
+                ? SelectDeterministicDuelPrefab(0f)
+                : (PickRandomFromPool(sabahPrefabs) ?? PickRandomFromPool(platformPrefabs));
+        }
+        else
+        {
+            selectedPrefab = isDuelDeterministic
+                ? SelectDeterministicDuelPrefab(deterministicScore)
+                : SelectPlatformPrefabForCurrentCycle();
+        }
         if (selectedPrefab == null) return;
 
         lastSpawnedPlatform = Instantiate(selectedPrefab, spawnPos, Quaternion.identity);
