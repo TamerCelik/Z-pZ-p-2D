@@ -705,12 +705,15 @@ public class PlayerController : MonoBehaviour
     {
         if (other.CompareTag("DeadZone"))
         {
-            if (audioSource != null && damageSound != null)
+            GameManager gm = GameManager.Instance != null ? GameManager.Instance : Object.FindFirstObjectByType<GameManager>();
+            if (gm != null && !gm.HasShield && !gm.IsRocketBoosting && !gm.IsPostRocketGraceActive)
             {
-                audioSource.PlayOneShot(damageSound, hasarSesiSiddeti);
+                if (audioSource != null && damageSound != null)
+                {
+                    audioSource.PlayOneShot(damageSound, hasarSesiSiddeti);
+                }
             }
 
-            GameManager gm = Object.FindFirstObjectByType<GameManager>();
             if (gm != null) gm.TakeDamage();
         }
     }
@@ -722,10 +725,11 @@ public class PlayerController : MonoBehaviour
             return;
         }
 
-        if (collision.gameObject.CompareTag("Platform"))
+        PlatformMovement pm = collision.gameObject.GetComponentInParent<PlatformMovement>();
+        if (pm != null)
         {
             // Platforma temas edildiğinde zıplama hakkını tazelemeye izin ver (kayma takibi CurrentHorizontalVelocity ile yapılır)
-            if (rb.linearVelocity.y <= 0.1f)
+            if (rb != null && rb.linearVelocity.y <= 0.1f)
             {
                 canJump = true;
             }
@@ -734,13 +738,10 @@ public class PlayerController : MonoBehaviour
 
     void OnCollisionExit2D(Collision2D collision)
     {
-        if (collision.gameObject.CompareTag("Platform"))
+        PlatformMovement pm = collision.gameObject.GetComponentInParent<PlatformMovement>();
+        if (pm != null && pm == standingPlatform)
         {
-            PlatformMovement pm = collision.gameObject.GetComponent<PlatformMovement>();
-            if (pm != null && pm == standingPlatform)
-            {
-                standingPlatform = null;
-            }
+            standingPlatform = null;
         }
     }
 }
