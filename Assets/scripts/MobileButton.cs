@@ -44,6 +44,24 @@ public class MobileButton : MonoBehaviour, IPointerDownHandler, IPointerUpHandle
         FindPlayer();
     }
 
+    void OnDisable()
+    {
+        if (animateCoroutine != null)
+        {
+            StopCoroutine(animateCoroutine);
+            animateCoroutine = null;
+        }
+        transform.localScale = initialScale;
+        if (isPressed)
+        {
+            isPressed = false;
+            if (player != null && (buttonType == ButtonType.Left || buttonType == ButtonType.Right))
+            {
+                player.SetMobileMoveInput(0f);
+            }
+        }
+    }
+
     private void FindPlayer()
     {
         if (player == null)
@@ -125,11 +143,5 @@ public class MobileButton : MonoBehaviour, IPointerDownHandler, IPointerUpHandle
         }
         transform.localScale = targetScale;
         animateCoroutine = null;
-    }
-
-    void OnDisable()
-    {
-        isPressed = false;
-        transform.localScale = initialScale;
     }
 }

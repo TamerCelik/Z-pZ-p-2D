@@ -1216,6 +1216,7 @@ public class MultiplayerManager : MonoBehaviour
             inActiveDuel = false;
             localEliminated = false;
             duelFinished = false;
+            GameManager.currentScore = 0f;
             Time.timeScale = 1f;
             SceneManager.LoadScene(1);
         }

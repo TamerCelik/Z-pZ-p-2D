@@ -36,6 +36,9 @@ public class GameManager : MonoBehaviour
     public Slider sesSlider;
     public TextMeshProUGUI kontrolButonText;
     private KawaiiControlSelectorUI kawaiiControlSelector;
+    private Image pauseCardBgImage;
+    private Sprite pauseCardTrSprite;
+    private static Sprite cachedPauseCardEnSprite;
 
     [Header("Ses Efektleri")]
     [Tooltip("Can alındığında çalan ses efekti")]
@@ -101,10 +104,14 @@ public class GameManager : MonoBehaviour
     public bool HasShield => hasShield;
     public bool IsSuperFeetActive => hasSuperFeet;
     public bool IsRocketBoosting => isRocketBoosting;
+    public bool IsPostRocketGraceActive => postRocketGraceTimer > 0f;
 
     void Awake()
     {
         Instance = this;
+        // Yeni sahne yüklenirken eski maçın (örn. Uzay evresindeki) static skoru PlatformSpawner.Start()'a sızmasın!
+        currentScore = 0f;
+        globalPlatformSpeed = baslangicHizi;
         QualitySettings.vSyncCount = 0; // vSync kapatılarak targetFrameRate'in mobilde devreye girmesi sağlanır
     }
 
@@ -131,6 +138,35 @@ public class GameManager : MonoBehaviour
         GuncelleKontrolText(KawaiiControlSelectorUI.GetNormalizedControlMode());
         GuncelleTusYeriText(PlayerPrefs.GetInt("ButtonLayout", 0));
         RefreshContinueButtonUI();
+        RefreshPauseCardLanguage();
+    }
+
+    private void RefreshPauseCardLanguage()
+    {
+        if (pauseCardBgImage == null && pausePanel != null)
+        {
+            Transform cardTr = pausePanel.transform.Find("PauseCard");
+            if (cardTr != null)
+            {
+                pauseCardBgImage = cardTr.GetComponent<Image>();
+                if (pauseCardBgImage != null) pauseCardTrSprite = pauseCardBgImage.sprite;
+            }
+        }
+
+        if (pauseCardBgImage == null) return;
+
+        if (cachedPauseCardEnSprite == null)
+        {
+            cachedPauseCardEnSprite = Resources.Load<Sprite>("UI/pause_card_bg_en");
+        }
+
+        Sprite target = (GameLocalization.IsEnglish && cachedPauseCardEnSprite != null)
+            ? cachedPauseCardEnSprite
+            : pauseCardTrSprite;
+        if (target != null)
+        {
+            pauseCardBgImage.sprite = target;
+        }
     }
 
     void Start()
@@ -269,6 +305,7 @@ public class GameManager : MonoBehaviour
         Time.timeScale = 0f;
 
         if (pausePanel != null) pausePanel.SetActive(true);
+        RefreshPauseCardLanguage();
         if (pauseButton != null) pauseButton.SetActive(false);
         if (ayarlarSubPanel != null) ayarlarSubPanel.SetActive(false);
         GameAudioManager.SetSettingsMusicActive(false);
@@ -510,6 +547,7 @@ public class GameManager : MonoBehaviour
         rocketTimer = 0f;
         postRocketGraceTimer = 0.85f;
         globalPlatformSpeed = baseSpeed;
+        GameAudioManager.StopRocketSound();
 
         if (rocketFlameObj != null) rocketFlameObj.SetActive(false);
 
@@ -663,6 +701,7 @@ public class GameManager : MonoBehaviour
                     if (rb != null) rb.linearVelocity = Vector2.zero;
                 }
             }
+            postRocketGraceTimer = Mathf.Max(postRocketGraceTimer, 0.45f);
             GuvenliPlatformOlustur();
             return;
         }
@@ -680,6 +719,7 @@ public class GameManager : MonoBehaviour
 
         if (health <= 0)
         {
+            GameAudioManager.StopRocketSound();
             if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
             {
                 MultiplayerManager.Instance.OnLocalPlayerEliminated((int)score);
@@ -691,6 +731,7 @@ public class GameManager : MonoBehaviour
         }
         else
         {
+            postRocketGraceTimer = Mathf.Max(postRocketGraceTimer, 0.45f);
             if (player != null && respawnPoint != null)
             {
                 player.transform.position = respawnPoint.position;
@@ -826,6 +867,8 @@ public class GameManager : MonoBehaviour
     {
         isGameActive = false;
         globalPlatformSpeed = 0;
+        GameAudioManager.StopRocketSound();
+        GameAudioManager.SetSettingsMusicActive(false);
         GameAudioManager.PlayLoseJingle();
 
         if (gameOverPanel != null) gameOverPanel.SetActive(true);
@@ -1133,6 +1176,8 @@ public class GameManager : MonoBehaviour
 
     private void ReloadCurrentSoloScene()
     {
+        currentScore = 0f;
+        globalPlatformSpeed = baslangicHizi;
         Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().name);
     }
