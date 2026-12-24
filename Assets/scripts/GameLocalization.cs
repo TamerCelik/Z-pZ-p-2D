@@ -58,15 +58,13 @@ public static class GameLocalization
     public static void SetLanguage(GameLanguage language)
     {
         EnsureInitialized();
-        if (currentLanguage == language)
-        {
-            GameLocalizationBootstrap.ApplyNow();
-            return;
-        }
-
+        bool changed = currentLanguage != language;
         currentLanguage = language;
-        PlayerPrefs.SetInt(LanguagePrefKey, (int)language);
-        PlayerPrefs.Save();
+        if (changed)
+        {
+            PlayerPrefs.SetInt(LanguagePrefKey, (int)language);
+            PlayerPrefs.Save();
+        }
 
         GameLocalizationBootstrap.ApplyNow();
         OnLanguageChanged?.Invoke();
@@ -176,6 +174,11 @@ public class GameLocalizationBootstrap : MonoBehaviour
         {
             TextMeshProUGUI tmp = allTmps[i];
             if (tmp == null) continue;
+
+            // Ayarlar panelindeki TAMAM / OK butonu KawaiiControlSelectorUI tarafından yönetilir (ANA MENU yazısına dönmesin!)
+            Transform p = tmp.transform.parent;
+            if (p != null && (p.name == "Btn_Kapat" || p.name == "Btn_AyarlarKapat"))
+                continue;
 
             string rawText = tmp.text ?? string.Empty;
             string trimmed = rawText.Trim();

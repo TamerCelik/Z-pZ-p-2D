@@ -14,6 +14,8 @@ public class KawaiiControlSelectorUI : MonoBehaviour
     public const int ModeJoystick = 2; // JOYSTİCK
 
     private Action<int> onModeSelected;
+    private Image panelBgImage;
+    private Sprite trPanelBgSprite;
     private RectTransform joystickCardRt;
     private RectTransform dpadCardRt;
     private Image joystickCardImg;
@@ -26,8 +28,11 @@ public class KawaiiControlSelectorUI : MonoBehaviour
     private RectTransform enLangBtnRt;
     private TextMeshProUGUI tamamBtnLabel;
 
+    private static Sprite cachedBgEnSprite;
     private static Sprite cachedJoystickSprite;
+    private static Sprite cachedJoystickEnSprite;
     private static Sprite cachedDpadSprite;
+    private static Sprite cachedDpadEnSprite;
     private static Sprite cachedStarSprite;
     private static Sprite cachedLangTrSprite;
     private static Sprite cachedLangEnSprite;
@@ -78,6 +83,9 @@ public class KawaiiControlSelectorUI : MonoBehaviour
 
     private void BuildUI(Transform panelTr)
     {
+        panelBgImage = panelTr.GetComponent<Image>();
+        if (panelBgImage != null) trPanelBgSprite = panelBgImage.sprite;
+
         HideLegacyControlButtons(panelTr);
         ConfigureTamamButton(panelTr);
 
@@ -216,6 +224,26 @@ public class KawaiiControlSelectorUI : MonoBehaviour
     private void RefreshLanguageVisuals()
     {
         bool isEn = GameLocalization.IsEnglish;
+
+        // Ayarlar arka planını (AYARLAR/SES DÜZEYİ/KONTROL TÜRÜ <-> SETTINGS/VOLUME/CONTROL TYPE) anında değiştir
+        if (panelBgImage != null)
+        {
+            Sprite targetBg = (isEn && cachedBgEnSprite != null) ? cachedBgEnSprite : trPanelBgSprite;
+            if (targetBg != null) panelBgImage.sprite = targetBg;
+        }
+
+        // Kontrol kartlarının (JOYSTİCK/YÖN TUŞLARI <-> JOYSTICK/ARROW KEYS) görsellerini anında değiştir
+        if (joystickCardImg != null)
+        {
+            Sprite targetJoy = (isEn && cachedJoystickEnSprite != null) ? cachedJoystickEnSprite : cachedJoystickSprite;
+            if (targetJoy != null) joystickCardImg.sprite = targetJoy;
+        }
+        if (dpadCardImg != null)
+        {
+            Sprite targetDpad = (isEn && cachedDpadEnSprite != null) ? cachedDpadEnSprite : cachedDpadSprite;
+            if (targetDpad != null) dpadCardImg.sprite = targetDpad;
+        }
+
         if (trLangBtnImg != null)
         {
             trLangBtnImg.color = !isEn ? Color.white : new Color(0.93f, 0.90f, 0.95f, 0.86f);
@@ -249,6 +277,10 @@ public class KawaiiControlSelectorUI : MonoBehaviour
 
         if (tamamBtnLabel != null)
         {
+            tamamBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            tamamBtnLabel.enableAutoSizing = true;
+            tamamBtnLabel.fontSizeMin = 14f;
+            tamamBtnLabel.fontSizeMax = 30f;
             tamamBtnLabel.text = GameLocalization.T("TAMAM", "OK");
         }
     }
@@ -343,6 +375,10 @@ public class KawaiiControlSelectorUI : MonoBehaviour
         tamamBtnLabel = closeBtnTr.GetComponentInChildren<TextMeshProUGUI>(true);
         if (tamamBtnLabel != null)
         {
+            tamamBtnLabel.textWrappingMode = TextWrappingModes.NoWrap;
+            tamamBtnLabel.enableAutoSizing = true;
+            tamamBtnLabel.fontSizeMin = 14f;
+            tamamBtnLabel.fontSizeMax = 30f;
             tamamBtnLabel.text = GameLocalization.T("TAMAM", "OK");
         }
     }
@@ -361,10 +397,16 @@ public class KawaiiControlSelectorUI : MonoBehaviour
 
     private static void EnsureSpritesLoaded()
     {
+        if (cachedBgEnSprite == null)
+            cachedBgEnSprite = LoadResourceSprite("UI/bg_settings_kawaii_en");
         if (cachedJoystickSprite == null)
             cachedJoystickSprite = LoadResourceSprite("UI/settings_card_joystick");
+        if (cachedJoystickEnSprite == null)
+            cachedJoystickEnSprite = LoadResourceSprite("UI/settings_card_joystick_en");
         if (cachedDpadSprite == null)
             cachedDpadSprite = LoadResourceSprite("UI/settings_card_dpad");
+        if (cachedDpadEnSprite == null)
+            cachedDpadEnSprite = LoadResourceSprite("UI/settings_card_dpad_en");
         if (cachedStarSprite == null)
             cachedStarSprite = LoadResourceSprite("UI/settings_kawaii_star");
         if (cachedLangTrSprite == null)
