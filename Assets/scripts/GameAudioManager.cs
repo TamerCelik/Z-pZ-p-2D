@@ -27,6 +27,8 @@ public class GameAudioManager : MonoBehaviour
     private float deckBBlend = 0f;
     private AudioSource sfxSource;
     private AudioSource jingleSource;
+    private AudioSource rocketSource;
+    private bool rocketPausedByTimeScale = false;
     private SkyCycleManager cachedSkyCycle;
 
     private AudioClip bgmMenuClip;
@@ -49,6 +51,7 @@ public class GameAudioManager : MonoBehaviour
     private AudioClip sfxLandSoft;
     private AudioClip sfxSuperJumpBoing;
     private AudioClip sfxRocketLaunch;
+    private AudioClip sfxRocketOpponent;
     private AudioClip sfxRocketAlarm;
     private AudioClip sfxShieldPickup;
     private AudioClip sfxShieldBreak;
@@ -104,6 +107,11 @@ public class GameAudioManager : MonoBehaviour
         jingleSource.loop = false;
         jingleSource.spatialBlend = 0f;
 
+        rocketSource = gameObject.AddComponent<AudioSource>();
+        rocketSource.playOnAwake = false;
+        rocketSource.loop = false;
+        rocketSource.spatialBlend = 0f;
+
         LoadMusicResources();
         BuildRetroKawaiiSfxLibrary();
 
@@ -152,6 +160,7 @@ public class GameAudioManager : MonoBehaviour
     {
         shopMusicActive = false;
         settingsMusicActive = false;
+        StopRocketSoundInternal();
         lastStageBucket = 0;
         duckTimer = 0f;
         duckMultiplier = 1f;
@@ -236,6 +245,24 @@ public class GameAudioManager : MonoBehaviour
     private void Update()
     {
         float udt = Time.unscaledDeltaTime;
+
+        // Oyun duraklatıldığında uzun 8-bit roket sesini de duraklat / devam ettir
+        if (rocketSource != null)
+        {
+            if (Time.timeScale <= 0.001f)
+            {
+                if (rocketSource.isPlaying)
+                {
+                    rocketSource.Pause();
+                    rocketPausedByTimeScale = true;
+                }
+            }
+            else if (rocketPausedByTimeScale)
+            {
+                rocketPausedByTimeScale = false;
+                rocketSource.UnPause();
+            }
+        }
 
         // Dinamik olarak sonradan oluşturulan butonlara (Düello lobisi, Pause, Mağaza vb.) da tıklama sesi ekle
         buttonScanTimer -= udt;
@@ -418,7 +445,37 @@ public class GameAudioManager : MonoBehaviour
     public static void PlayRocketLaunch(float volumeScale = 1f)
     {
         GameAudioManager m = EnsureInstance();
-        m.PlayClip(m.sfxRocketLaunch, 0.54f * volumeScale, 1.0f);
+        if (volumeScale >= 0.9f && m.rocketSource != null && m.sfxRocketLaunch != null)
+        {
+            m.rocketPausedByTimeScale = false;
+            m.rocketSource.Stop();
+            m.rocketSource.clip = m.sfxRocketLaunch;
+            m.rocketSource.loop = false;
+            m.rocketSource.pitch = 1f;
+            m.rocketSource.volume = 0.56f * volumeScale;
+            m.rocketSource.Play();
+        }
+        else
+        {
+            m.PlayClip(m.sfxRocketOpponent != null ? m.sfxRocketOpponent : m.sfxRocketLaunch, 0.50f * volumeScale, 1.0f);
+        }
+    }
+
+    public static void StopRocketSound()
+    {
+        if (Instance != null)
+        {
+            Instance.StopRocketSoundInternal();
+        }
+    }
+
+    private void StopRocketSoundInternal()
+    {
+        rocketPausedByTimeScale = false;
+        if (rocketSource != null && (rocketSource.isPlaying || rocketSource.time > 0f))
+        {
+            rocketSource.Stop();
+        }
     }
 
     public static void PlayRocketSabotageAlarm()
@@ -525,8 +582,9 @@ public class GameAudioManager : MonoBehaviour
         // 3. Kuş Ayağı Süper Zıplama: canlı yaylı 8-bit "boing!"
         sfxSuperJumpBoing = CreateToneSweep("sfx_super_boing", 0.21f, 320f, 1140f, WaveType.Pulse25, 0.55f);
 
-        // 4. Roket Ateşleme: yükselen arpej + hafif retro itki gürültüsü
+        // 4. Roket Ateşleme & Tam Süre (3.2 sn) 8-bit Chiptune İtki + Rakip Kısa Ateşleme
         sfxRocketLaunch = CreateRocketClip();
+        sfxRocketOpponent = CreateShortRocketClip();
 
         // 5. Rakip Roket Sabotaj Alarmı: "bi-bop! bi-bop!"
         sfxRocketAlarm = CreateArpeggio("sfx_rocket_alarm", new float[] { 880f, 622f, 880f, 622f }, 0.085f, WaveType.Pulse50, 0.50f);
@@ -624,31 +682,140 @@ public class GameAudioManager : MonoBehaviour
         return clip;
     }
 
+    /// <summary>
+    /// Tam roket süresi (3.20 sn) boyunca süren 3 aşamalı Retro Kawaii 8-bit chiptune roket sesi:
+    /// 1) 0.00-0.32 sn: Yükselen 8-bit ateşleme arpeji + patlama
+    /// 2) 0.32-2.68 sn: NES tarzı stepped-LFSR itki gürültüsü + üçgen alt motor + neşeli kawaii 8-bit yükseliş parıltısı
+    /// 3) 2.68-3.20 sn: Güç kesme / iniş hazırlığı inişli pitch süzülmesi
+    /// </summary>
     private static AudioClip CreateRocketClip()
     {
-        float duration = 0.42f;
+        const float duration = 3.20f;
+        int count = Mathf.RoundToInt(duration * SampleRate);
+        float[] data = new float[count];
+
+        float arpPhase = 0f;
+        float subPhase = 0f;
+        float powerDownPhase = 0f;
+        uint rng = 2463534242u;
+        float heldNoise = 0f;
+        float noiseLp = 0f;
+        int noiseStep = 0;
+
+        float[] ignitionNotes = { 523.25f, 659.25f, 783.99f, 1046.50f, 1318.51f }; // C5 E5 G5 C6 E6
+        float[] cruiseArp = { 783.99f, 1046.50f, 1318.51f, 1567.98f };             // G5 C6 E6 G6
+
+        for (int i = 0; i < count; i++)
+        {
+            float sec = (float)i / SampleRate;
+            float sample = 0f;
+
+            // NES tarzı stepped (bit-crushed) LFSR roket itki gürültüsü (süre boyunca dinamik ritimle)
+            int holdLen = sec < 0.32f ? 9 : (sec < 2.68f ? 12 : Mathf.RoundToInt(Mathf.Lerp(12f, 28f, (sec - 2.68f) / 0.52f)));
+            if (++noiseStep >= holdLen)
+            {
+                noiseStep = 0;
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                heldNoise = ((rng & 0xFFFF) / 32768f) - 1f;
+            }
+            float lpRate = sec < 0.32f ? 0.24f : (sec < 2.68f ? 0.14f : 0.09f);
+            noiseLp = Mathf.Lerp(noiseLp, heldNoise, lpRate);
+
+            // Organik 8-bit türbin titreşimi (flutter)
+            float flutter = 0.80f + 0.20f * Mathf.Sin(sec * Mathf.PI * 2f * 16f);
+
+            if (sec < 0.32f)
+            {
+                // AŞAMA 1: Ateşleme & Kalkış Arpeji
+                float p = sec / 0.32f;
+                int idx = Mathf.Min(ignitionNotes.Length - 1, Mathf.FloorToInt(p * ignitionNotes.Length));
+                float noteFreq = ignitionNotes[idx];
+                arpPhase += noteFreq / SampleRate;
+
+                float attack = Mathf.Clamp01(sec / 0.018f);
+                float burstEnv = Mathf.Lerp(1.15f, 0.72f, p);
+                float subFreq = Mathf.Lerp(90f, 145f, p);
+                subPhase += subFreq / SampleRate;
+
+                float lead = EvalWave(arpPhase, WaveType.Pulse25) * 0.34f;
+                float sub = EvalWave(subPhase, WaveType.Triangle) * 0.30f;
+                float thrust = noiseLp * 0.48f * burstEnv;
+                sample = (lead + sub + thrust) * attack;
+            }
+            else if (sec < 2.68f)
+            {
+                // AŞAMA 2: Tam Gaz 8-bit Roket İtkisi + Neşeli Yükseliş Parıltısı
+                float c = (sec - 0.32f) / (2.68f - 0.32f);
+                float pitchLift = Mathf.Lerp(1.00f, 1.18f, c);
+
+                // Alt üçgen motor uğultusu (112-135 Hz)
+                float subFreq = (112f + 16f * Mathf.Sin(sec * 18f)) * pitchLift;
+                subPhase += subFreq / SampleRate;
+                float sub = EvalWave(subPhase, WaveType.Triangle) * 0.25f * flutter;
+
+                // Hafif kawaii 8-bit yıldız/hız arpeji (saniyede 15 nota, kulağı yormayan dengeli seviye)
+                float arpTick = sec * 15f;
+                int noteIdx = Mathf.FloorToInt(arpTick) % cruiseArp.Length;
+                float noteFrac = arpTick - Mathf.Floor(arpTick);
+                float noteEnv = Mathf.Clamp01(noteFrac * 10f) * Mathf.Pow(1f - noteFrac, 1.25f);
+                arpPhase += (cruiseArp[noteIdx] * pitchLift) / SampleRate;
+                float shimmer = EvalWave(arpPhase, WaveType.Pulse25) * 0.14f * noteEnv;
+
+                // Sıcak NES roket itki sesi
+                float thrust = noiseLp * 0.38f * flutter;
+                sample = sub + shimmer + thrust;
+            }
+            else
+            {
+                // AŞAMA 3: Güç Kesme & Süzülerek İniş Sinyali (2.68 - 3.20 sn)
+                float d = Mathf.Clamp01((sec - 2.68f) / (duration - 2.68f));
+                float fade = Mathf.Pow(1f - d, 1.35f);
+
+                float downFreq = Mathf.Lerp(820f, 195f, d * d);
+                powerDownPhase += downFreq / SampleRate;
+                float subFreq = Mathf.Lerp(130f, 65f, d);
+                subPhase += subFreq / SampleRate;
+
+                float sputter = 0.72f + 0.28f * Mathf.Sin(sec * Mathf.PI * 2f * 22f);
+                float downTone = EvalWave(powerDownPhase, WaveType.Pulse25) * 0.24f;
+                float sub = EvalWave(subPhase, WaveType.Triangle) * 0.20f;
+                float thrust = noiseLp * 0.30f * sputter;
+                sample = (downTone + sub + thrust) * fade;
+            }
+
+            data[i] = Mathf.Clamp(sample * 0.85f, -0.95f, 0.95f);
+        }
+
+        AudioClip clip = AudioClip.Create("sfx_rocket_launch_8bit_full", count, 1, SampleRate, false);
+        clip.SetData(data, 0);
+        return clip;
+    }
+
+    private static AudioClip CreateShortRocketClip()
+    {
+        float duration = 0.50f;
         int count = Mathf.RoundToInt(duration * SampleRate);
         float[] data = new float[count];
         float phase = 0f;
-        uint rng = 2463534242u;
+        uint rng = 123456789u;
         float noiseLp = 0f;
 
         for (int i = 0; i < count; i++)
         {
             float t = (float)i / count;
-            float freq = Mathf.Lerp(260f, 1320f, t);
+            float freq = Mathf.Lerp(280f, 1280f, t);
             phase += freq / SampleRate;
 
             rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
             float rawNoise = ((rng & 0xFFFF) / 32768f) - 1f;
-            noiseLp = Mathf.Lerp(noiseLp, rawNoise, 0.14f);
+            noiseLp = Mathf.Lerp(noiseLp, rawNoise, 0.15f);
 
-            float env = Mathf.Clamp01(t * 14f) * Mathf.Pow(1f - t, 0.9f);
-            float tone = EvalWave(phase, WaveType.Pulse25) * 0.34f;
-            data[i] = (tone + noiseLp * 0.40f) * env;
+            float env = Mathf.Clamp01(t * 14f) * Mathf.Pow(1f - t, 1.0f);
+            float tone = EvalWave(phase, WaveType.Pulse25) * 0.30f;
+            data[i] = (tone + noiseLp * 0.36f) * env;
         }
 
-        AudioClip clip = AudioClip.Create("sfx_rocket_launch", count, 1, SampleRate, false);
+        AudioClip clip = AudioClip.Create("sfx_rocket_opponent", count, 1, SampleRate, false);
         clip.SetData(data, 0);
         return clip;
     }
