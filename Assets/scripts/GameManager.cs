@@ -7,6 +7,7 @@ public class GameManager : MonoBehaviour
 {
     public static float globalPlatformSpeed = 1.7f;
     public static float currentScore = 0f;
+    public static bool IsEasyMode = false;
 
     [Header("Mobil Performans ve Optimizasyon")]
     [Tooltip("Mobil cihazlarda sabit FPS hedefi (90 FPS akıcıdır)")]
@@ -112,6 +113,26 @@ public class GameManager : MonoBehaviour
         if (Instance == this) Instance = null;
     }
 
+    private void OnEnable()
+    {
+        GameLocalization.OnLanguageChanged += RefreshLocalizedHud;
+    }
+
+    private void OnDisable()
+    {
+        GameLocalization.OnLanguageChanged -= RefreshLocalizedHud;
+    }
+
+    private void RefreshLocalizedHud()
+    {
+        if (scoreText != null) scoreText.text = GameLocalization.T("SKOR: ", "SCORE: ") + (int)score;
+        UpdateHealthUI();
+        UpdateCoinUI();
+        GuncelleKontrolText(KawaiiControlSelectorUI.GetNormalizedControlMode());
+        GuncelleTusYeriText(PlayerPrefs.GetInt("ButtonLayout", 0));
+        RefreshContinueButtonUI();
+    }
+
     void Start()
     {
         Application.targetFrameRate = targetFPS;
@@ -213,7 +234,7 @@ public class GameManager : MonoBehaviour
             }
 
             currentScore = score;
-            if (scoreText != null) scoreText.text = "SKOR: " + (int)score;
+            if (scoreText != null) scoreText.text = GameLocalization.T("SKOR: ", "SCORE: ") + (int)score;
 
             if (hasShield)
             {
@@ -326,7 +347,9 @@ public class GameManager : MonoBehaviour
     {
         if (kontrolButonText != null)
         {
-            kontrolButonText.text = (mode == KawaiiControlSelectorUI.ModeJoystick) ? "JOYSTİCK" : "YÖN TUŞLARI";
+            kontrolButonText.text = (mode == KawaiiControlSelectorUI.ModeJoystick)
+                ? GameLocalization.T("JOYSTİCK", "JOYSTICK")
+                : GameLocalization.T("YÖN TUŞLARI", "BUTTONS");
         }
     }
 
@@ -334,7 +357,9 @@ public class GameManager : MonoBehaviour
     {
         if (tusYeriButonText != null)
         {
-            tusYeriButonText.text = (layout == 1) ? "YON TUSLARI: SAG" : "YON TUSLARI: SOL";
+            tusYeriButonText.text = (layout == 1)
+                ? GameLocalization.T("YON TUSLARI: SAG", "BUTTONS: RIGHT")
+                : GameLocalization.T("YON TUSLARI: SOL", "BUTTONS: LEFT");
         }
     }
 
@@ -740,14 +765,14 @@ public class GameManager : MonoBehaviour
 
     void UpdateHealthUI()
     {
-        if (healthText != null) healthText.text = "CAN: " + health;
+        if (healthText != null) healthText.text = GameLocalization.T("CAN: ", "HP: ") + health;
     }
 
     public void UpdateCoinUI()
     {
         if (coinText != null)
         {
-            coinText.text = "COIN: " + CharacterShopData.GetCoins();
+            coinText.text = GameLocalization.T("COIN: ", "COINS: ") + CharacterShopData.GetCoins();
         }
     }
 
@@ -832,23 +857,30 @@ public class GameManager : MonoBehaviour
         }
 
         int currentScoreInt = (int)score;
-        int highScore = PlayerPrefs.GetInt("HighScore", 0);
+        string modeKey = IsEasyMode ? "HighScore_Easy" : "HighScore_Hard";
+        int modeHighScore = PlayerPrefs.GetInt(modeKey, IsEasyMode ? 0 : PlayerPrefs.GetInt("HighScore", 0));
 
-        if (currentScoreInt > highScore)
+        if (currentScoreInt > modeHighScore)
         {
-            highScore = currentScoreInt;
-            PlayerPrefs.SetInt("HighScore", highScore);
-            PlayerPrefs.Save(); // Mobilde skorun anında kalıcı belleğe yazılmasını garantiler
+            modeHighScore = currentScoreInt;
+            PlayerPrefs.SetInt(modeKey, modeHighScore);
         }
 
-        if (finalScoreText != null) finalScoreText.text = "SKORUN: " + currentScoreInt;
-        if (highScoreText != null) highScoreText.text = "EN İYİ: " + highScore;
+        int overallHighScore = Mathf.Max(PlayerPrefs.GetInt("HighScore", 0), modeHighScore);
+        PlayerPrefs.SetInt("HighScore", overallHighScore);
+        PlayerPrefs.Save(); // Mobilde skorun anında kalıcı belleğe yazılmasını garantiler
+
+        string modeTag = IsEasyMode
+            ? GameLocalization.T("KOLAY", "EASY")
+            : GameLocalization.T("ZOR", "HARD");
+        if (finalScoreText != null) finalScoreText.text = GameLocalization.T("SKORUN: ", "SCORE: ") + currentScoreInt;
+        if (highScoreText != null) highScoreText.text = GameLocalization.T($"EN İYİ ({modeTag}): {modeHighScore}", $"BEST ({modeTag}): {modeHighScore}");
 
         EnsureContinueButtonUI();
         RefreshContinueButtonUI();
 
-        // Skoru Supabase global skor tablosuna gönder ve Game Over kupa butonunu hazırla
-        LeaderboardService.EnsureInstance().SubmitScore(highScore);
+        // Skoru seçili zorluk moduna göre Supabase global skor tablosuna gönder ve Game Over kupa butonunu hazırla
+        LeaderboardService.EnsureInstance().SubmitScore(currentScoreInt, IsEasyMode);
         LeaderboardAndProfileUI.AttachToCurrentScene();
 
         Time.timeScale = 0;
@@ -934,13 +966,13 @@ public class GameManager : MonoBehaviour
         if (canAfford)
         {
             continueButtonImage.color = Color.white;
-            continueButtonText.text = $"DEVAM ET ({continueCost})";
+            continueButtonText.text = GameLocalization.T($"DEVAM ET ({continueCost})", $"CONTINUE ({continueCost})");
             continueButtonText.color = Color.white;
         }
         else
         {
             continueButtonImage.color = new Color(0.62f, 0.62f, 0.66f, 0.92f);
-            continueButtonText.text = $"{continueCost} COIN ({coins}/{continueCost})";
+            continueButtonText.text = GameLocalization.T($"{continueCost} COIN ({coins}/{continueCost})", $"{continueCost} COINS ({coins}/{continueCost})");
             continueButtonText.color = new Color(0.88f, 0.88f, 0.90f, 1f);
         }
     }
@@ -1090,7 +1122,18 @@ public class GameManager : MonoBehaviour
             ResumeGame();
             return;
         }
-        Time.timeScale = 1;
+        MultiplayerManager mp = MultiplayerManager.EnsureInstance();
+        if (mp != null)
+        {
+            mp.ShowInGameDifficultyPicker(ReloadCurrentSoloScene);
+            return;
+        }
+        ReloadCurrentSoloScene();
+    }
+
+    private void ReloadCurrentSoloScene()
+    {
+        Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().name);
     }
 

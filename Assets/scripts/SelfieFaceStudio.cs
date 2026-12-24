@@ -21,6 +21,7 @@ public class SelfieFaceStudio : MonoBehaviour
 
     private GameObject shopBannerObj;
     private Image bannerIconImage;
+    private TextMeshProUGUI bannerTitleText;
     private TextMeshProUGUI bannerSubtitleText;
     private Image bannerActionBtnImage;
     private TextMeshProUGUI bannerActionBtnLabel;
@@ -32,6 +33,7 @@ public class SelfieFaceStudio : MonoBehaviour
     private GameObject previewStageObj;
     private Image previewCharBodyImage;
     private Image previewBigHeadImage;
+    private TextMeshProUGUI studioTitleText;
     private TextMeshProUGUI studioStatusText;
 
     private Button captureButton;
@@ -39,6 +41,11 @@ public class SelfieFaceStudio : MonoBehaviour
     private Button retakeButton;
     private Button clearFaceButton;
     private Button closeStudioButton;
+    private TextMeshProUGUI captureBtnLabel;
+    private TextMeshProUGUI saveBtnLabel;
+    private TextMeshProUGUI retakeBtnLabel;
+    private TextMeshProUGUI clearFaceBtnLabel;
+    private TextMeshProUGUI closeStudioBtnLabel;
 
     private WebCamTexture webCamTexture;
     private bool activeCamIsFrontFacing = true;
@@ -158,10 +165,10 @@ public class SelfieFaceStudio : MonoBehaviour
         bannerIconImage = iconObj.GetComponent<Image>();
         bannerIconImage.preserveAspect = true;
 
-        CreateLabel(shopBannerObj.transform, "SelfieTitle", "SELFIE YUZU", 15f,
+        bannerTitleText = CreateLabel(shopBannerObj.transform, "SelfieTitle", GameLocalization.T("SELFIE YUZU", "SELFIE FACE"), 15f,
             new Vector2(-12f, 10f), new Vector2(150f, 22f), new Color(0.36f, 0.16f, 0.34f, 1f), TextAlignmentOptions.Left);
 
-        bannerSubtitleText = CreateLabel(shopBannerObj.transform, "SelfieSub", "KENDI YUZUNU EKLE", 10.5f,
+        bannerSubtitleText = CreateLabel(shopBannerObj.transform, "SelfieSub", GameLocalization.T("KENDI YUZUNU EKLE", "ADD YOUR FACE"), 10.5f,
             new Vector2(-12f, -11f), new Vector2(150f, 20f), new Color(0.54f, 0.35f, 0.48f, 1f), TextAlignmentOptions.Left);
 
         Button btn = CreateButton(shopBannerObj.transform, "SelfieActionButton", CharacterShopData.SelfieStudioPrice + " COIN",
@@ -199,10 +206,10 @@ public class SelfieFaceStudio : MonoBehaviour
         cardOutline.effectColor = new Color(0.42f, 0.20f, 0.38f, 1f);
         cardOutline.effectDistance = new Vector2(3f, -3f);
 
-        CreateLabel(cardObj.transform, "StudioTitle", "SELFIE STUDIOSU", 22f,
+        studioTitleText = CreateLabel(cardObj.transform, "StudioTitle", GameLocalization.T("SELFIE STUDIOSU", "SELFIE STUDIO"), 22f,
             new Vector2(0f, 224f), new Vector2(290f, 36f), new Color(0.32f, 0.14f, 0.34f, 1f), TextAlignmentOptions.Center);
 
-        studioStatusText = CreateLabel(cardObj.transform, "StudioStatus", "YUZUNU CERCEVEYE ORTALA", 12f,
+        studioStatusText = CreateLabel(cardObj.transform, "StudioStatus", GameLocalization.T("YUZUNU CERCEVEYE ORTALA", "CENTER YOUR FACE"), 12f,
             new Vector2(0f, 192f), new Vector2(300f, 26f), new Color(0.48f, 0.28f, 0.44f, 1f), TextAlignmentOptions.Center);
 
         GameObject viewportObj = new GameObject("CameraViewport", typeof(RectTransform), typeof(CanvasRenderer), typeof(Image), typeof(RectMask2D));
@@ -269,24 +276,24 @@ public class SelfieFaceStudio : MonoBehaviour
 
         previewStageObj.SetActive(false);
 
-        captureButton = CreateButton(cardObj.transform, "Btn_Capture", "SELFIE CEK",
-            new Vector2(0f, -104f), new Vector2(236f, 44f), ActiveGreen, 17f, out _, out _);
+        captureButton = CreateButton(cardObj.transform, "Btn_Capture", GameLocalization.T("SELFIE CEK", "TAKE SELFIE"),
+            new Vector2(0f, -104f), new Vector2(236f, 44f), ActiveGreen, 17f, out _, out captureBtnLabel);
         captureButton.onClick.AddListener(OnCaptureClicked);
 
-        saveButton = CreateButton(cardObj.transform, "Btn_Save", "KAYDET VE KULLAN",
-            new Vector2(0f, -104f), new Vector2(236f, 44f), ActiveGreen, 15f, out _, out _);
+        saveButton = CreateButton(cardObj.transform, "Btn_Save", GameLocalization.T("KAYDET VE KULLAN", "SAVE & USE"),
+            new Vector2(0f, -104f), new Vector2(236f, 44f), ActiveGreen, 15f, out _, out saveBtnLabel);
         saveButton.onClick.AddListener(OnSaveAndUseClicked);
 
-        retakeButton = CreateButton(cardObj.transform, "Btn_Retake", "TEKRAR CEK",
-            new Vector2(0f, -156f), new Vector2(236f, 38f), BuyableAccent, 14f, out _, out _);
+        retakeButton = CreateButton(cardObj.transform, "Btn_Retake", GameLocalization.T("TEKRAR CEK", "RETAKE"),
+            new Vector2(0f, -156f), new Vector2(236f, 38f), BuyableAccent, 14f, out _, out retakeBtnLabel);
         retakeButton.onClick.AddListener(OnRetakeClicked);
 
-        clearFaceButton = CreateButton(cardObj.transform, "Btn_ClearFace", "ORIJINAL YUZE DON",
-            new Vector2(0f, -156f), new Vector2(236f, 38f), DangerCoral, 13f, out _, out _);
+        clearFaceButton = CreateButton(cardObj.transform, "Btn_ClearFace", GameLocalization.T("ORIJINAL YUZE DON", "DEFAULT FACE"),
+            new Vector2(0f, -156f), new Vector2(236f, 38f), DangerCoral, 13f, out _, out clearFaceBtnLabel);
         clearFaceButton.onClick.AddListener(OnClearFaceClicked);
 
-        closeStudioButton = CreateButton(cardObj.transform, "Btn_CloseStudio", "KAPAT",
-            new Vector2(0f, -214f), new Vector2(180f, 40f), UnlockedAccent, 15f, out _, out _);
+        closeStudioButton = CreateButton(cardObj.transform, "Btn_CloseStudio", GameLocalization.T("KAPAT", "CLOSE"),
+            new Vector2(0f, -214f), new Vector2(180f, 40f), UnlockedAccent, 15f, out _, out closeStudioBtnLabel);
         closeStudioButton.onClick.AddListener(CloseStudio);
 
         studioPanelObj.SetActive(false);
@@ -308,11 +315,19 @@ public class SelfieFaceStudio : MonoBehaviour
             bannerIconImage.color = Color.white;
         }
 
+        if (bannerTitleText != null) bannerTitleText.text = GameLocalization.T("SELFIE YUZU", "SELFIE FACE");
+        if (studioTitleText != null) studioTitleText.text = GameLocalization.T("SELFIE STUDIOSU", "SELFIE STUDIO");
+        if (captureBtnLabel != null) captureBtnLabel.text = GameLocalization.T("SELFIE CEK", "TAKE SELFIE");
+        if (saveBtnLabel != null) saveBtnLabel.text = GameLocalization.T("KAYDET VE KULLAN", "SAVE & USE");
+        if (retakeBtnLabel != null) retakeBtnLabel.text = GameLocalization.T("TEKRAR CEK", "RETAKE");
+        if (clearFaceBtnLabel != null) clearFaceBtnLabel.text = GameLocalization.T("ORIJINAL YUZE DON", "DEFAULT FACE");
+        if (closeStudioBtnLabel != null) closeStudioBtnLabel.text = GameLocalization.T("KAPAT", "CLOSE");
+
         if (bannerSubtitleText != null)
         {
-            if (!unlocked) bannerSubtitleText.text = "KENDI YUZUNU EKLE";
-            else if (faceActive) bannerSubtitleText.text = "KOCA KAFA AKTIF!";
-            else bannerSubtitleText.text = "ACIK - SELFIE CEK";
+            if (!unlocked) bannerSubtitleText.text = GameLocalization.T("KENDI YUZUNU EKLE", "ADD YOUR FACE");
+            else if (faceActive) bannerSubtitleText.text = GameLocalization.T("KOCA KAFA AKTIF!", "BIG HEAD ACTIVE!");
+            else bannerSubtitleText.text = GameLocalization.T("ACIK - SELFIE CEK", "UNLOCKED - TAKE SELFIE");
         }
 
         if (bannerActionBtnImage != null)
@@ -327,12 +342,14 @@ public class SelfieFaceStudio : MonoBehaviour
             if (!unlocked)
             {
                 bannerActionBtnLabel.text = affordable
-                    ? CharacterShopData.SelfieStudioPrice + " AL"
+                    ? CharacterShopData.SelfieStudioPrice + GameLocalization.T(" AL", " BUY")
                     : CharacterShopData.SelfieStudioPrice + " COIN";
             }
             else
             {
-                bannerActionBtnLabel.text = faceActive ? "DUZENLE" : "STUDYO";
+                bannerActionBtnLabel.text = faceActive
+                    ? GameLocalization.T("DUZENLE", "EDIT")
+                    : GameLocalization.T("STUDYO", "STUDIO");
             }
         }
     }
@@ -345,13 +362,13 @@ public class SelfieFaceStudio : MonoBehaviour
             if (!ok && insufficientFunds)
             {
                 if (shopMenuUI != null)
-                    shopMenuUI.ShowExternalStatus(CharacterShopData.SelfieStudioPrice + " COIN GEREKLI!", new Color(0.86f, 0.22f, 0.28f, 1f), 0.66f);
+                    shopMenuUI.ShowExternalStatus(CharacterShopData.SelfieStudioPrice + GameLocalization.T(" COIN GEREKLI!", " COINS NEEDED!"), new Color(0.86f, 0.22f, 0.28f, 1f), 0.66f);
                 return;
             }
 
             if (newlyUnlocked && shopMenuUI != null)
             {
-                shopMenuUI.ShowExternalStatus("SELFIE STUDIOSU ACILDI!", new Color(0.10f, 0.64f, 0.32f, 1f), 1.42f);
+                shopMenuUI.ShowExternalStatus(GameLocalization.T("SELFIE STUDIOSU ACILDI!", "SELFIE STUDIO UNLOCKED!"), new Color(0.10f, 0.64f, 0.32f, 1f), 1.42f);
             }
 
             RefreshBannerUI();
@@ -380,7 +397,7 @@ public class SelfieFaceStudio : MonoBehaviour
 
     private IEnumerator RequestPermissionAndStartCamera()
     {
-        if (studioStatusText != null) studioStatusText.text = "KAMERA ACILIYOR...";
+        if (studioStatusText != null) studioStatusText.text = GameLocalization.T("KAMERA ACILIYOR...", "OPENING CAMERA...");
 
 #if UNITY_ANDROID && !UNITY_EDITOR
         if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
@@ -395,7 +412,7 @@ public class SelfieFaceStudio : MonoBehaviour
 
             if (!Permission.HasUserAuthorizedPermission(Permission.Camera))
             {
-                if (studioStatusText != null) studioStatusText.text = "KAMERA IZNI VERILMEDI!";
+                if (studioStatusText != null) studioStatusText.text = GameLocalization.T("KAMERA IZNI VERILMEDI!", "CAMERA PERMISSION DENIED!");
                 if (captureButton != null) captureButton.interactable = false;
                 yield break;
             }
@@ -405,7 +422,7 @@ public class SelfieFaceStudio : MonoBehaviour
         WebCamDevice[] devices = WebCamTexture.devices;
         if (devices == null || devices.Length == 0)
         {
-            if (studioStatusText != null) studioStatusText.text = "CIHAZDA KAMERA BULUNAMADI!";
+            if (studioStatusText != null) studioStatusText.text = GameLocalization.T("CIHAZDA KAMERA BULUNAMADI!", "NO CAMERA FOUND!");
             if (captureButton != null) captureButton.interactable = false;
             yield break;
         }
@@ -440,14 +457,14 @@ public class SelfieFaceStudio : MonoBehaviour
 
         if (webCamTexture == null || webCamTexture.width <= 16)
         {
-            if (studioStatusText != null) studioStatusText.text = "KAMERA BASLATILAMADI!";
+            if (studioStatusText != null) studioStatusText.text = GameLocalization.T("KAMERA BASLATILAMADI!", "CAMERA FAILED TO START!");
             if (captureButton != null) captureButton.interactable = false;
             yield break;
         }
 
         UpdateCameraFeedOrientation();
         if (captureButton != null) captureButton.interactable = true;
-        if (studioStatusText != null) studioStatusText.text = "YUZUNU OVAL CERCEVEYE ORTALA";
+        if (studioStatusText != null) studioStatusText.text = GameLocalization.T("YUZUNU OVAL CERCEVEYE ORTALA", "CENTER YOUR FACE IN THE OVAL");
     }
 
     private void UpdateCameraFeedOrientation()
@@ -504,7 +521,7 @@ public class SelfieFaceStudio : MonoBehaviour
 
         UpdatePreviewCharacterAnimation();
         SetStudioModeUI(previewMode: true);
-        if (studioStatusText != null) studioStatusText.text = "HARIKA! KOCA KAFA ONIZLEMESI";
+        if (studioStatusText != null) studioStatusText.text = GameLocalization.T("HARIKA! KOCA KAFA ONIZLEMESI", "AWESOME! BIG HEAD PREVIEW");
     }
 
     private void OnSaveAndUseClicked()
@@ -516,7 +533,7 @@ public class SelfieFaceStudio : MonoBehaviour
 
         if (shopMenuUI != null)
         {
-            shopMenuUI.ShowExternalStatus("SELFIE YUZU KAYDEDILDI!", ActiveGreen, 1.38f);
+            shopMenuUI.ShowExternalStatus(GameLocalization.T("SELFIE YUZU KAYDEDILDI!", "SELFIE FACE SAVED!"), ActiveGreen, 1.38f);
             shopMenuUI.RefreshUI();
         }
 
@@ -536,7 +553,7 @@ public class SelfieFaceStudio : MonoBehaviour
         CharacterShopData.SetCustomFaceEnabled(false);
         if (shopMenuUI != null)
         {
-            shopMenuUI.ShowExternalStatus("ORIJINAL KARAKTERE DONULDU", new Color(0.14f, 0.50f, 0.85f, 1f), 1.0f);
+            shopMenuUI.ShowExternalStatus(GameLocalization.T("ORIJINAL KARAKTERE DONULDU", "RESTORED DEFAULT CHARACTER"), new Color(0.14f, 0.50f, 0.85f, 1f), 1.0f);
             shopMenuUI.RefreshUI();
         }
         CloseStudio();

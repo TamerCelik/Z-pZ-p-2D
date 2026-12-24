@@ -117,12 +117,14 @@ public class ShopMenuUI : MonoBehaviour
     private void OnEnable()
     {
         CharacterShopData.OnShopStateChanged += RefreshUI;
+        GameLocalization.OnLanguageChanged += RefreshUI;
         RefreshUI();
     }
 
     private void OnDisable()
     {
         CharacterShopData.OnShopStateChanged -= RefreshUI;
+        GameLocalization.OnLanguageChanged -= RefreshUI;
     }
 
     private void Update()
@@ -144,7 +146,7 @@ public class ShopMenuUI : MonoBehaviour
     public void OpenShop()
     {
         RefreshUI();
-        SetStatusMessage("KOSTUMUNU SEC", new Color(0.35f, 0.24f, 0.30f, 1f));
+        SetStatusMessage(GameLocalization.T("KOSTUMUNU SEC", "CHOOSE YOUR SKIN"), new Color(0.35f, 0.24f, 0.30f, 1f));
         if (shopPanel != null)
         {
             shopPanel.SetActive(true);
@@ -203,19 +205,19 @@ public class ShopMenuUI : MonoBehaviour
 
         if (!ok && insufficientFunds)
         {
-            SetStatusMessage("YETERSIZ COIN!", new Color(0.86f, 0.22f, 0.28f, 1f));
+            SetStatusMessage(GameLocalization.T("YETERSIZ COIN!", "NOT ENOUGH COINS!"), new Color(0.86f, 0.22f, 0.28f, 1f));
             GameAudioManager.PlayErrorBuzz();
             return;
         }
 
         if (newlyBought)
         {
-            SetStatusMessage("YENI KOSTUM ACILDI!", new Color(0.10f, 0.64f, 0.32f, 1f));
+            SetStatusMessage(GameLocalization.T("YENI KOSTUM ACILDI!", "NEW SKIN UNLOCKED!"), new Color(0.10f, 0.64f, 0.32f, 1f));
             GameAudioManager.PlayShopPurchase();
         }
         else if (ok)
         {
-            SetStatusMessage("KOSTUM SECILDI!", new Color(0.14f, 0.50f, 0.85f, 1f));
+            SetStatusMessage(GameLocalization.T("KOSTUM SECILDI!", "SKIN EQUIPPED!"), new Color(0.14f, 0.50f, 0.85f, 1f));
             PlayUiSound(1.18f, 0.40f);
         }
 
@@ -231,7 +233,7 @@ public class ShopMenuUI : MonoBehaviour
             menuBalanceText.text = coins.ToString();
 
         if (shopBalanceText != null)
-            shopBalanceText.text = "BAKIYE: " + coins;
+            shopBalanceText.text = GameLocalization.T("BAKIYE: ", "BALANCE: ") + coins;
 
         if (cardSlots == null) return;
 
@@ -264,8 +266,12 @@ public class ShopMenuUI : MonoBehaviour
             if (slot.actionButtonLabel != null)
             {
                 slot.actionButtonLabel.text = selected
-                    ? "SECILI"
-                    : (unlocked ? "SEC" : (affordable ? entry.Price + " AL" : entry.Price + " COIN"));
+                    ? GameLocalization.T("SECILI", "EQUIPPED")
+                    : (unlocked
+                        ? GameLocalization.T("SEC", "EQUIP")
+                        : (affordable
+                            ? entry.Price + GameLocalization.T(" AL", " BUY")
+                            : entry.Price + " COIN"));
             }
 
             if (cardFaceOverlays != null && i < cardFaceOverlays.Length && cardFaceOverlays[i] != null)

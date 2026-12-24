@@ -58,14 +58,16 @@ public class LeaderboardAndProfileUI : MonoBehaviour
     private TextMeshProUGUI saveUsernameBtnText;
     private TextMeshProUGUI profileFeedbackText;
 
-    // Skor Tablosu Penceresi (Modal)
+    // Skor Tablosu Penceresi (Modal — Sol: KOLAY MOD, Sağ: ZOR MOD)
     private GameObject leaderboardModalObj;
-    private RectTransform leaderboardListContent;
+    private RectTransform easyLeaderboardContent;
+    private RectTransform hardLeaderboardContent;
     private TextMeshProUGUI leaderboardStatusText;
     private Image myRankAvatarImg;
     private TextMeshProUGUI myRankRowText;
     private TextMeshProUGUI myRankScoreText;
-    private readonly List<GameObject> spawnedRowObjects = new List<GameObject>();
+    private readonly List<GameObject> spawnedEasyRows = new List<GameObject>();
+    private readonly List<GameObject> spawnedHardRows = new List<GameObject>();
 
     public static void AttachToCurrentScene()
     {
@@ -140,9 +142,10 @@ public class LeaderboardAndProfileUI : MonoBehaviour
 
         LeaderboardService svc = LeaderboardService.EnsureInstance();
         svc.OnProfileUpdated += RefreshAllUI;
-        svc.OnLeaderboardUpdated += PopulateLeaderboardRows;
+        svc.OnDualLeaderboardUpdated += PopulateDualLeaderboardRows;
 
         CharacterShopData.OnShopStateChanged += RefreshAllUI;
+        GameLocalization.OnLanguageChanged += RebuildForLanguageChange;
         RefreshAllUI();
     }
 
@@ -151,9 +154,57 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         if (LeaderboardService.Instance != null)
         {
             LeaderboardService.Instance.OnProfileUpdated -= RefreshAllUI;
-            LeaderboardService.Instance.OnLeaderboardUpdated -= PopulateLeaderboardRows;
+            LeaderboardService.Instance.OnDualLeaderboardUpdated -= PopulateDualLeaderboardRows;
         }
         CharacterShopData.OnShopStateChanged -= RefreshAllUI;
+        GameLocalization.OnLanguageChanged -= RebuildForLanguageChange;
+    }
+
+    private void RebuildForLanguageChange()
+    {
+        bool lbOpen = leaderboardModalObj != null && leaderboardModalObj.activeSelf;
+        bool profOpen = profileModalObj != null && profileModalObj.activeSelf;
+
+        if (leaderboardModalObj != null) Destroy(leaderboardModalObj);
+        if (profileModalObj != null) Destroy(profileModalObj);
+        if (mainMenuTopBarObj != null) Destroy(mainMenuTopBarObj);
+
+        leaderboardModalObj = null;
+        profileModalObj = null;
+        mainMenuTopBarObj = null;
+        spawnedEasyRows.Clear();
+        spawnedHardRows.Clear();
+
+        BuildLeaderboardModal();
+        BuildProfileModal();
+
+        if (isMenuSceneActive)
+        {
+            BuildMainMenuTopBar();
+            UpdateMainMenuTopBarVisibility();
+        }
+        else
+        {
+            GameManager gm = GameManager.Instance != null ? GameManager.Instance : Object.FindFirstObjectByType<GameManager>();
+            if (gm != null && gm.gameOverPanel != null)
+            {
+                Transform existing = gm.gameOverPanel.transform.Find("GameOverLeaderboardButton");
+                if (existing != null)
+                {
+                    TextMeshProUGUI lbl = existing.GetComponentInChildren<TextMeshProUGUI>(true);
+                    if (lbl != null) lbl.text = GameLocalization.T("SKOR TABLOSU", "LEADERBOARD");
+                }
+            }
+        }
+
+        RefreshAllUI();
+        if (LeaderboardService.Instance != null && LeaderboardService.Instance.CachedDualLeaderboard != null)
+        {
+            PopulateDualLeaderboardRows(LeaderboardService.Instance.CachedDualLeaderboard);
+        }
+
+        if (lbOpen && leaderboardModalObj != null) leaderboardModalObj.SetActive(true);
+        if (profOpen && profileModalObj != null) profileModalObj.SetActive(true);
     }
 
     private TMP_FontAsset ResolveArcadeFont()
@@ -279,10 +330,10 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         tIconImg.sprite = trophyIconSprite != null ? trophyIconSprite : (shopConfig != null ? shopConfig.starIconSprite : roundedPillSprite);
         tIconImg.preserveAspect = true;
 
-        CreateLabel(trophyBtnObj.transform, "Title", "SKOR TABLOSU",
+        CreateLabel(trophyBtnObj.transform, "Title", GameLocalization.T("SKOR TABLOSU", "LEADERBOARD"),
             new Vector2(0.29f, 0.48f), new Vector2(0.95f, 0.88f), 10f, 16f, TextAlignmentOptions.Left, Color.white, false);
 
-        topTrophySubText = CreateLabel(trophyBtnObj.transform, "SubRank", "SIRA: #-",
+        topTrophySubText = CreateLabel(trophyBtnObj.transform, "SubRank", GameLocalization.T("SIRA: #-", "RANK: #-"),
             new Vector2(0.29f, 0.14f), new Vector2(0.95f, 0.48f), 8.5f, 12.5f, TextAlignmentOptions.Left, Color.white, false);
 
         // Sağ Üst: Profil Sekmesi / Butonu (Turkuaz Piksel Buton)
@@ -321,7 +372,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         topProfileNameText = CreateLabel(profBtnObj.transform, "Username", "Guest",
             new Vector2(0.31f, 0.46f), new Vector2(0.95f, 0.88f), 10f, 17f, TextAlignmentOptions.Left, Color.white, true);
 
-        topProfileSubText = CreateLabel(profBtnObj.transform, "StatusSub", "PROFİL • İSİM SEÇ",
+        topProfileSubText = CreateLabel(profBtnObj.transform, "StatusSub", GameLocalization.T("PROFİL • İSİM SEÇ", "PROFILE • EDIT NAME"),
             new Vector2(0.31f, 0.10f), new Vector2(0.95f, 0.46f), 8.5f, 12.5f, TextAlignmentOptions.Left, new Color(0.84f, 0.96f, 1f, 1f), true);
     }
 
@@ -375,7 +426,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         Button btn = btnObj.AddComponent<Button>();
         btn.onClick.AddListener(OpenLeaderboardModal);
 
-        TextMeshProUGUI lbl = CreateLabel(btnObj.transform, "Label", "SKOR TABLOSU",
+        TextMeshProUGUI lbl = CreateLabel(btnObj.transform, "Label", GameLocalization.T("SKOR TABLOSU", "LEADERBOARD"),
             new Vector2(0.23f, 0.14f), new Vector2(0.94f, 0.84f), 12f, 26f, TextAlignmentOptions.Center, Color.white, true);
         lbl.enableVertexGradient = true;
         lbl.colorGradient = new VertexGradient(
@@ -411,7 +462,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         headerImg.type = Image.Type.Sliced;
         headerImg.color = new Color(0.18f, 0.56f, 0.92f, 1f);
 
-        CreateLabel(header.transform, "Title", "OYUNCU PROFİLİ",
+        CreateLabel(header.transform, "Title", GameLocalization.T("OYUNCU PROFİLİ", "PLAYER PROFILE"),
             new Vector2(0.08f, 0.10f), new Vector2(0.84f, 0.90f), 14f, 24f, TextAlignmentOptions.Center, Color.white, true);
 
         CreateCloseButton(header.transform, () => profileModalObj.SetActive(false));
@@ -445,7 +496,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         profileModalSelfieOverlayImg.preserveAspect = true;
         avSelfie.SetActive(false);
 
-        profileModalCurrentNameText = CreateLabel(heroBox.transform, "CurrentName", "Guest_0000",
+        profileModalCurrentNameText = CreateLabel(heroBox.transform, "CurrentName", "ZipZipOyuncu",
             new Vector2(0.36f, 0.62f), new Vector2(0.96f, 0.92f), 14f, 24f, TextAlignmentOptions.Left, new Color(0.18f, 0.14f, 0.10f, 1f), false);
 
         GameObject badgeObj = CreateUIObject("StatusBadge", heroBox.transform);
@@ -455,16 +506,16 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         profileModalBadgeBg.type = Image.Type.Sliced;
         profileModalBadgeBg.color = new Color(0.95f, 0.56f, 0.14f, 1f);
 
-        profileModalBadgeText = CreateLabel(badgeObj.transform, "BadgeTxt", "MİSAFİR OYUNCU",
+        profileModalBadgeText = CreateLabel(badgeObj.transform, "BadgeTxt", GameLocalization.T("YENİ OYUNCU", "NEW PLAYER"),
             new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.92f), 9f, 14f, TextAlignmentOptions.Center, Color.white, true);
 
-        profileModalScoreText = CreateLabel(heroBox.transform, "BestScoreTxt", "REKOR: 0",
+        profileModalScoreText = CreateLabel(heroBox.transform, "BestScoreTxt", GameLocalization.T("REKOR: 0", "BEST: 0"),
             new Vector2(0.36f, 0.08f), new Vector2(0.66f, 0.34f), 10f, 16f, TextAlignmentOptions.Left, new Color(0.20f, 0.46f, 0.82f, 1f), false);
 
-        profileModalRankText = CreateLabel(heroBox.transform, "RankTxt", "SIRA: #-",
+        profileModalRankText = CreateLabel(heroBox.transform, "RankTxt", GameLocalization.T("SIRA: #-", "RANK: #-"),
             new Vector2(0.67f, 0.08f), new Vector2(0.96f, 0.34f), 10f, 16f, TextAlignmentOptions.Left, new Color(0.84f, 0.48f, 0.06f, 1f), false);
 
-        CreateLabel(card.transform, "InputLabel", "KULLANICI ADIN (BENZERSİZ):",
+        CreateLabel(card.transform, "InputLabel", GameLocalization.T("KULLANICI ADIN (BENZERSİZ):", "USERNAME (UNIQUE):"),
             new Vector2(0.07f, 0.465f), new Vector2(0.93f, 0.535f), 11f, 16f, TextAlignmentOptions.Left, new Color(0.24f, 0.18f, 0.12f, 1f), false);
 
         // TMP_InputField
@@ -479,7 +530,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         SetAnchors(textArea, new Vector2(0.04f, 0.10f), new Vector2(0.96f, 0.90f));
         textArea.AddComponent<RectMask2D>();
 
-        TextMeshProUGUI placeholderTxt = CreateLabel(textArea.transform, "Placeholder", "Yeni kullanıcı adı yaz (3-16)...",
+        TextMeshProUGUI placeholderTxt = CreateLabel(textArea.transform, "Placeholder", GameLocalization.T("Yeni kullanıcı adı yaz (3-16)...", "Enter username (3-16 chars)..."),
             Vector2.zero, Vector2.one, 12f, 18f, TextAlignmentOptions.Left, new Color(0.58f, 0.58f, 0.62f, 0.85f), false);
         placeholderTxt.enableAutoSizing = false;
         placeholderTxt.fontSize = 15f;
@@ -510,10 +561,10 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         saveUsernameBtn = saveBtnObj.AddComponent<Button>();
         saveUsernameBtn.onClick.AddListener(OnClickSaveUsername);
 
-        saveUsernameBtnText = CreateLabel(saveBtnObj.transform, "Label", "KULLANICI ADINI KAYDET",
+        saveUsernameBtnText = CreateLabel(saveBtnObj.transform, "Label", GameLocalization.T("KULLANICI ADINI KAYDET", "SAVE USERNAME"),
             new Vector2(0.05f, 0.12f), new Vector2(0.95f, 0.88f), 12f, 20f, TextAlignmentOptions.Center, Color.white, true);
 
-        profileFeedbackText = CreateLabel(card.transform, "FeedbackText", "Aynı kullanıcı adını başka bir oyuncu alamaz.",
+        profileFeedbackText = CreateLabel(card.transform, "FeedbackText", GameLocalization.T("Aynı kullanıcı adını başka bir oyuncu alamaz.", "Each username is unique across all players."),
             new Vector2(0.06f, 0.135f), new Vector2(0.94f, 0.205f), 9.5f, 14f, TextAlignmentOptions.Center, new Color(0.32f, 0.26f, 0.20f, 1f), false);
         profileFeedbackText.textWrappingMode = TextWrappingModes.Normal;
 
@@ -532,7 +583,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
             OpenLeaderboardModal();
         });
 
-        CreateLabel(openLbBtnObj.transform, "Label", "SKOR TABLOSU",
+        CreateLabel(openLbBtnObj.transform, "Label", GameLocalization.T("SKOR TABLOSU", "LEADERBOARD"),
             new Vector2(0.06f, 0.12f), new Vector2(0.94f, 0.88f), 10f, 17f, TextAlignmentOptions.Center, Color.white, true);
 
         GameObject exitProfBtnObj = CreateUIObject("ExitProfileBtn", card.transform);
@@ -545,14 +596,14 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         Button exitProfBtn = exitProfBtnObj.AddComponent<Button>();
         exitProfBtn.onClick.AddListener(() => profileModalObj.SetActive(false));
 
-        CreateLabel(exitProfBtnObj.transform, "Label", "KAPAT",
+        CreateLabel(exitProfBtnObj.transform, "Label", GameLocalization.T("KAPAT", "CLOSE"),
             new Vector2(0.06f, 0.12f), new Vector2(0.94f, 0.88f), 10f, 17f, TextAlignmentOptions.Center, Color.white, true);
 
         profileModalObj.SetActive(false);
     }
 
     // =========================================================================
-    // 4. GLOBAL SKOR TABLOSU (TOP 50 + SENİN SIRAN) PENCERESİ
+    // 4. GLOBAL SKOR TABLOSU (SOL: KOLAY MOD | SAĞ: ZOR MOD) PENCERESİ
     // =========================================================================
     private void BuildLeaderboardModal()
     {
@@ -563,14 +614,14 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         dimBg.color = new Color(0.04f, 0.06f, 0.12f, 0.80f);
 
         GameObject card = CreateUIObject("LeaderboardCard", leaderboardModalObj.transform);
-        SetAnchors(card, new Vector2(0.045f, 0.07f), new Vector2(0.955f, 0.93f));
+        SetAnchors(card, new Vector2(0.025f, 0.06f), new Vector2(0.975f, 0.94f));
         Image cardImg = card.AddComponent<Image>();
         cardImg.sprite = roundedCardSprite;
         cardImg.type = Image.Type.Sliced;
         cardImg.color = new Color(0.99f, 0.95f, 0.86f, 1f);
 
         GameObject header = CreateUIObject("HeaderBar", card.transform);
-        SetAnchors(header, new Vector2(0.035f, 0.895f), new Vector2(0.965f, 0.978f));
+        SetAnchors(header, new Vector2(0.03f, 0.908f), new Vector2(0.97f, 0.980f));
         Image headerImg = header.AddComponent<Image>();
         headerImg.sprite = roundedPillSprite;
         headerImg.type = Image.Type.Sliced;
@@ -585,7 +636,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
             hIconImg.preserveAspect = true;
         }
 
-        CreateLabel(header.transform, "Title", "SKOR TABLOSU",
+        CreateLabel(header.transform, "Title", GameLocalization.T("SKOR TABLOSU", "LEADERBOARD"),
             new Vector2(0.15f, 0.10f), new Vector2(0.68f, 0.90f), 14f, 24f, TextAlignmentOptions.Left, Color.white, true);
 
         // Yenile Butonu
@@ -597,77 +648,60 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         refBg.color = new Color(0.20f, 0.64f, 0.95f, 1f);
         Button refBtn = refreshObj.AddComponent<Button>();
         refBtn.onClick.AddListener(RefreshLeaderboardFromServer);
-        CreateLabel(refreshObj.transform, "Txt", "YENİLE",
+        CreateLabel(refreshObj.transform, "Txt", GameLocalization.T("YENİLE", "REFRESH"),
             new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.90f), 8.5f, 13f, TextAlignmentOptions.Center, Color.white, true);
 
         CreateCloseButton(header.transform, () => leaderboardModalObj.SetActive(false));
 
-        leaderboardStatusText = CreateLabel(card.transform, "StatusText", "Skorlar yükleniyor...",
-            new Vector2(0.06f, 0.845f), new Vector2(0.94f, 0.888f), 10f, 14f, TextAlignmentOptions.Center, new Color(0.36f, 0.28f, 0.18f, 1f), false);
+        leaderboardStatusText = CreateLabel(card.transform, "StatusText", GameLocalization.T("Skorlar yükleniyor...", "Loading scores..."),
+            new Vector2(0.04f, 0.866f), new Vector2(0.96f, 0.902f), 9.5f, 13.5f, TextAlignmentOptions.Center, new Color(0.36f, 0.28f, 0.18f, 1f), false);
 
-        GameObject scrollArea = CreateUIObject("ScrollArea", card.transform);
-        SetAnchors(scrollArea, new Vector2(0.04f, 0.165f), new Vector2(0.96f, 0.84f));
-        Image scrollBg = scrollArea.AddComponent<Image>();
-        scrollBg.sprite = roundedCardSprite;
-        scrollBg.type = Image.Type.Sliced;
-        scrollBg.color = new Color(0.93f, 0.88f, 0.76f, 1f);
+        // SOL SÜTUN: KOLAY MOD
+        easyLeaderboardContent = BuildDifficultyColumn(
+            card.transform,
+            "EasyColumn",
+            GameLocalization.T("KOLAY MOD", "EASY MODE"),
+            new Vector2(0.025f, 0.155f),
+            new Vector2(0.490f, 0.862f),
+            new Color(0.16f, 0.72f, 0.36f, 1f),
+            new Color(0.90f, 0.96f, 0.90f, 1f));
 
-        GameObject viewport = CreateUIObject("Viewport", scrollArea.transform);
-        SetAnchors(viewport, new Vector2(0.015f, 0.015f), new Vector2(0.985f, 0.985f));
-        viewport.AddComponent<RectMask2D>();
-        Image vpImg = viewport.AddComponent<Image>();
-        vpImg.color = new Color(0f, 0f, 0f, 0.01f);
+        // ORTA DİKEY AYIRICI ÇİZGİ
+        GameObject divider = CreateUIObject("CenterDivider", card.transform);
+        SetAnchors(divider, new Vector2(0.496f, 0.160f), new Vector2(0.504f, 0.858f));
+        Image divImg = divider.AddComponent<Image>();
+        divImg.color = new Color(0.74f, 0.64f, 0.48f, 0.92f);
 
-        GameObject content = CreateUIObject("Content", viewport.transform);
-        leaderboardListContent = content.GetComponent<RectTransform>();
-        leaderboardListContent.anchorMin = new Vector2(0f, 1f);
-        leaderboardListContent.anchorMax = new Vector2(1f, 1f);
-        leaderboardListContent.pivot = new Vector2(0.5f, 1f);
-        leaderboardListContent.anchoredPosition = Vector2.zero;
-        leaderboardListContent.sizeDelta = new Vector2(0f, 300f);
-
-        VerticalLayoutGroup vlg = content.AddComponent<VerticalLayoutGroup>();
-        vlg.padding = new RectOffset(6, 6, 6, 6);
-        vlg.spacing = 6f;
-        vlg.childAlignment = TextAnchor.UpperCenter;
-        vlg.childControlWidth = true;
-        vlg.childControlHeight = false;
-        vlg.childForceExpandWidth = true;
-        vlg.childForceExpandHeight = false;
-
-        ContentSizeFitter csf = content.AddComponent<ContentSizeFitter>();
-        csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
-        csf.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
-
-        ScrollRect sr = scrollArea.AddComponent<ScrollRect>();
-        sr.viewport = viewport.GetComponent<RectTransform>();
-        sr.content = leaderboardListContent;
-        sr.horizontal = false;
-        sr.vertical = true;
-        sr.movementType = ScrollRect.MovementType.Elastic;
-        sr.elasticity = 0.08f;
-        sr.scrollSensitivity = 22f;
+        // SAĞ SÜTUN: ZOR MOD
+        hardLeaderboardContent = BuildDifficultyColumn(
+            card.transform,
+            "HardColumn",
+            GameLocalization.T("ZOR MOD", "HARD MODE"),
+            new Vector2(0.510f, 0.155f),
+            new Vector2(0.975f, 0.862f),
+            new Color(0.88f, 0.26f, 0.22f, 1f),
+            new Color(0.98f, 0.91f, 0.88f, 1f));
 
         GameObject footer = CreateUIObject("MyRankFooter", card.transform);
-        SetAnchors(footer, new Vector2(0.04f, 0.025f), new Vector2(0.96f, 0.148f));
+        SetAnchors(footer, new Vector2(0.03f, 0.020f), new Vector2(0.97f, 0.142f));
         Image footerBg = footer.AddComponent<Image>();
         footerBg.sprite = roundedCardSprite;
         footerBg.type = Image.Type.Sliced;
         footerBg.color = new Color(0.15f, 0.68f, 0.36f, 1f);
 
         GameObject myAvObj = CreateUIObject("MyAvatar", footer.transform);
-        SetAnchors(myAvObj, new Vector2(0.03f, 0.14f), new Vector2(0.16f, 0.86f));
+        SetAnchors(myAvObj, new Vector2(0.025f, 0.14f), new Vector2(0.15f, 0.86f));
         myRankAvatarImg = myAvObj.AddComponent<Image>();
         myRankAvatarImg.preserveAspect = true;
 
-        myRankRowText = CreateLabel(footer.transform, "MyRankName", "#- • Guest",
-            new Vector2(0.18f, 0.48f), new Vector2(0.66f, 0.90f), 11f, 17f, TextAlignmentOptions.Left, Color.white, true);
+        myRankRowText = CreateLabel(footer.transform, "MyRankName", "ZipZipOyuncu",
+            new Vector2(0.165f, 0.50f), new Vector2(0.69f, 0.92f), 10.5f, 16.5f, TextAlignmentOptions.Left, Color.white, true);
 
-        myRankScoreText = CreateLabel(footer.transform, "MyRankScore", "REKOR: 0",
-            new Vector2(0.18f, 0.10f), new Vector2(0.66f, 0.48f), 9.5f, 14f, TextAlignmentOptions.Left, new Color(0.90f, 1f, 0.92f, 1f), true);
+        myRankScoreText = CreateLabel(footer.transform, "MyRankScore", "KOLAY: #- (0) | ZOR: #- (0)",
+            new Vector2(0.165f, 0.08f), new Vector2(0.69f, 0.49f), 8f, 13f, TextAlignmentOptions.Left, new Color(0.92f, 1f, 0.94f, 1f), true);
 
         GameObject editNameBtnObj = CreateUIObject("EditNameBtn", footer.transform);
-        SetAnchors(editNameBtnObj, new Vector2(0.68f, 0.16f), new Vector2(0.97f, 0.84f));
+        SetAnchors(editNameBtnObj, new Vector2(0.71f, 0.16f), new Vector2(0.975f, 0.84f));
         Image editNameBg = editNameBtnObj.AddComponent<Image>();
         editNameBg.sprite = roundedPillSprite;
         editNameBg.type = Image.Type.Sliced;
@@ -680,10 +714,80 @@ public class LeaderboardAndProfileUI : MonoBehaviour
             OpenProfileModal();
         });
 
-        CreateLabel(editNameBtnObj.transform, "Label", "İSİM SEÇ",
+        CreateLabel(editNameBtnObj.transform, "Label", GameLocalization.T("İSİM SEÇ", "SET NAME"),
             new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.90f), 9.5f, 15f, TextAlignmentOptions.Center, Color.white, true);
 
         leaderboardModalObj.SetActive(false);
+    }
+
+    private RectTransform BuildDifficultyColumn(
+        Transform parent,
+        string name,
+        string title,
+        Vector2 min,
+        Vector2 max,
+        Color headerColor,
+        Color scrollBgColor)
+    {
+        GameObject col = CreateUIObject(name, parent);
+        SetAnchors(col, min, max);
+
+        // Sütun Başlığı (KOLAY MOD / ZOR MOD)
+        GameObject colHeader = CreateUIObject("ColumnHeader", col.transform);
+        SetAnchors(colHeader, new Vector2(0.00f, 0.905f), new Vector2(1.00f, 1.000f));
+        Image colHImg = colHeader.AddComponent<Image>();
+        colHImg.sprite = roundedPillSprite;
+        colHImg.type = Image.Type.Sliced;
+        colHImg.color = headerColor;
+
+        CreateLabel(colHeader.transform, "Title", title,
+            new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.90f), 10f, 16f, TextAlignmentOptions.Center, Color.white, true);
+
+        // Kaydırılabilir Skor Alanı
+        GameObject scrollArea = CreateUIObject("ScrollArea", col.transform);
+        SetAnchors(scrollArea, new Vector2(0.00f, 0.000f), new Vector2(1.00f, 0.894f));
+        Image scrollBg = scrollArea.AddComponent<Image>();
+        scrollBg.sprite = roundedCardSprite;
+        scrollBg.type = Image.Type.Sliced;
+        scrollBg.color = scrollBgColor;
+
+        GameObject viewport = CreateUIObject("Viewport", scrollArea.transform);
+        SetAnchors(viewport, new Vector2(0.02f, 0.015f), new Vector2(0.98f, 0.985f));
+        viewport.AddComponent<RectMask2D>();
+        Image vpImg = viewport.AddComponent<Image>();
+        vpImg.color = new Color(0f, 0f, 0f, 0.01f);
+
+        GameObject content = CreateUIObject("Content", viewport.transform);
+        RectTransform contentRt = content.GetComponent<RectTransform>();
+        contentRt.anchorMin = new Vector2(0f, 1f);
+        contentRt.anchorMax = new Vector2(1f, 1f);
+        contentRt.pivot = new Vector2(0.5f, 1f);
+        contentRt.anchoredPosition = Vector2.zero;
+        contentRt.sizeDelta = new Vector2(0f, 300f);
+
+        VerticalLayoutGroup vlg = content.AddComponent<VerticalLayoutGroup>();
+        vlg.padding = new RectOffset(4, 4, 5, 5);
+        vlg.spacing = 5f;
+        vlg.childAlignment = TextAnchor.UpperCenter;
+        vlg.childControlWidth = true;
+        vlg.childControlHeight = false;
+        vlg.childForceExpandWidth = true;
+        vlg.childForceExpandHeight = false;
+
+        ContentSizeFitter csf = content.AddComponent<ContentSizeFitter>();
+        csf.verticalFit = ContentSizeFitter.FitMode.PreferredSize;
+        csf.horizontalFit = ContentSizeFitter.FitMode.Unconstrained;
+
+        ScrollRect sr = scrollArea.AddComponent<ScrollRect>();
+        sr.viewport = viewport.GetComponent<RectTransform>();
+        sr.content = contentRt;
+        sr.horizontal = false;
+        sr.vertical = true;
+        sr.movementType = ScrollRect.MovementType.Elastic;
+        sr.elasticity = 0.08f;
+        sr.scrollSensitivity = 22f;
+
+        return contentRt;
     }
 
     // =========================================================================
@@ -708,8 +812,8 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         {
             profileFeedbackText.color = new Color(0.32f, 0.26f, 0.20f, 1f);
             profileFeedbackText.text = svc.IsGuest
-                ? "Şu an Misafir (Guest) görünüyorsun. İstediğin benzersiz adı seç!"
-                : "Kullanıcı adını istediğin zaman başka boş bir adla değiştirebilirsin.";
+                ? GameLocalization.T("Otomatik oyun adın atandı. İstediğin benzersiz adı seçebilirsin!", "A random game name was assigned. Pick your own unique name anytime!")
+                : GameLocalization.T("Kullanıcı adını istediğin zaman başka boş bir adla değiştirebilirsin.", "You can change your username anytime to any available name.");
         }
 
         RefreshAllUI();
@@ -734,20 +838,23 @@ public class LeaderboardAndProfileUI : MonoBehaviour
     {
         if (leaderboardStatusText != null)
         {
-            leaderboardStatusText.text = "Skor tablosu güncelleniyor...";
+            leaderboardStatusText.text = GameLocalization.T("Skor tablosu güncelleniyor...", "Updating leaderboard...");
         }
 
-        LeaderboardService.EnsureInstance().FetchLeaderboard(50, (ok, resp) =>
+        LeaderboardService.EnsureInstance().FetchDualLeaderboard(50, (ok, resp) =>
         {
             if (leaderboardStatusText == null) return;
             if (!ok || resp == null)
             {
-                leaderboardStatusText.text = "Sunucuya bağlanılamadı. Tekrar dene (YENİLE).";
+                leaderboardStatusText.text = GameLocalization.T("Sunucuya bağlanılamadı. Tekrar dene (YENİLE).", "Could not connect. Try REFRESH.");
                 return;
             }
-            int count = resp.entries != null ? resp.entries.Length : 0;
-            leaderboardStatusText.text = $"TOP 50 OYUNCU ({count} KAYIT)";
-            PopulateLeaderboardRows(resp);
+            int easyCount = resp.easy_entries != null ? resp.easy_entries.Length : 0;
+            int hardCount = resp.hard_entries != null ? resp.hard_entries.Length : 0;
+            leaderboardStatusText.text = GameLocalization.T(
+                $"KOLAY: {easyCount} KAYIT  •  ZOR: {hardCount} KAYIT",
+                $"EASY: {easyCount} PLAYERS  •  HARD: {hardCount} PLAYERS");
+            PopulateDualLeaderboardRows(resp);
         });
     }
 
@@ -760,7 +867,7 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         if (profileFeedbackText != null)
         {
             profileFeedbackText.color = new Color(0.18f, 0.45f, 0.82f, 1f);
-            profileFeedbackText.text = "Kullanıcı adı kontrol ediliyor...";
+            profileFeedbackText.text = GameLocalization.T("Kullanıcı adı kontrol ediliyor...", "Checking username...");
         }
 
         LeaderboardService.EnsureInstance().ChangeUsername(requested, (ok, msg) =>
@@ -796,11 +903,15 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         if (topProfileNameText != null) topProfileNameText.text = svc.CurrentUsername;
         if (topProfileSubText != null)
         {
-            topProfileSubText.text = svc.IsGuest ? "MİSAFİR • İSİM SEÇ" : $"{rankLabel} • REKOR: {bestScore}";
+            topProfileSubText.text = svc.IsGuest
+                ? GameLocalization.T("İSİM DEĞİŞTİR", "EDIT NAME")
+                : GameLocalization.T($"{rankLabel} • REKOR: {bestScore}", $"{rankLabel} • BEST: {bestScore}");
         }
         if (topTrophySubText != null)
         {
-            topTrophySubText.text = svc.CurrentRank > 0 ? $"SIRAN: {rankLabel}" : $"REKOR: {bestScore}";
+            topTrophySubText.text = svc.CurrentRank > 0
+                ? GameLocalization.T($"SIRAN: {rankLabel}", $"RANK: {rankLabel}")
+                : GameLocalization.T($"REKOR: {bestScore}", $"BEST: {bestScore}");
         }
 
         if (profileModalAvatarImg != null && charSprite != null) profileModalAvatarImg.sprite = charSprite;
@@ -812,7 +923,9 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         if (profileModalCurrentNameText != null) profileModalCurrentNameText.text = svc.CurrentUsername;
         if (profileModalBadgeText != null)
         {
-            profileModalBadgeText.text = svc.IsGuest ? "MİSAFİR (GUEST)" : "KAYITLI OYUNCU";
+            profileModalBadgeText.text = svc.IsGuest
+                ? GameLocalization.T("YENİ OYUNCU", "NEW PLAYER")
+                : GameLocalization.T("KAYITLI OYUNCU", "REGISTERED");
         }
         if (profileModalBadgeBg != null)
         {
@@ -820,45 +933,85 @@ public class LeaderboardAndProfileUI : MonoBehaviour
                 ? new Color(0.95f, 0.56f, 0.14f, 1f)
                 : new Color(0.16f, 0.74f, 0.36f, 1f);
         }
-        if (profileModalScoreText != null) profileModalScoreText.text = $"REKOR: {bestScore}";
-        if (profileModalRankText != null) profileModalRankText.text = $"SIRA: {rankLabel}";
+        string easyRankLabel = svc.EasyRank > 0 ? $"#{svc.EasyRank}" : "#-";
+        string hardRankLabel = svc.HardRank > 0 ? $"#{svc.HardRank}" : "#-";
+
+        if (profileModalScoreText != null) profileModalScoreText.text = GameLocalization.T($"K:{svc.EasyBestScore}  Z:{svc.HardBestScore}", $"E:{svc.EasyBestScore}  H:{svc.HardBestScore}");
+        if (profileModalRankText != null) profileModalRankText.text = GameLocalization.T($"SIRA: {rankLabel}", $"RANK: {rankLabel}");
 
         if (myRankAvatarImg != null && charSprite != null) myRankAvatarImg.sprite = charSprite;
-        if (myRankRowText != null) myRankRowText.text = $"{rankLabel} • {svc.CurrentUsername}";
-        if (myRankScoreText != null) myRankScoreText.text = $"EN İYİ SKORUN: {bestScore}";
+        if (myRankRowText != null) myRankRowText.text = svc.CurrentUsername;
+        if (myRankScoreText != null)
+        {
+            myRankScoreText.text = GameLocalization.T(
+                $"KOLAY: {easyRankLabel} ({svc.EasyBestScore}) | ZOR: {hardRankLabel} ({svc.HardBestScore})",
+                $"EASY: {easyRankLabel} ({svc.EasyBestScore}) | HARD: {hardRankLabel} ({svc.HardBestScore})");
+        }
 
         AttachGameOverLeaderboardButton();
     }
 
-    private void PopulateLeaderboardRows(LeaderboardService.LeaderboardResponse resp)
+    private void PopulateDualLeaderboardRows(LeaderboardService.DualLeaderboardResponse resp)
     {
-        if (leaderboardListContent == null || resp == null) return;
+        if (resp == null) return;
 
-        for (int i = 0; i < spawnedRowObjects.Count; i++)
+        PopulateColumnRows(easyLeaderboardContent, spawnedEasyRows, resp.easy_entries, true, resp.usedLegacyFallback);
+        PopulateColumnRows(hardLeaderboardContent, spawnedHardRows, resp.hard_entries, false, false);
+
+        RefreshAllUI();
+    }
+
+    private void PopulateColumnRows(
+        RectTransform columnContent,
+        List<GameObject> spawnedList,
+        LeaderboardService.LeaderboardEntry[] entries,
+        bool isEasyColumn,
+        bool needsSqlUpdate)
+    {
+        if (columnContent == null) return;
+
+        for (int i = 0; i < spawnedList.Count; i++)
         {
-            if (spawnedRowObjects[i] != null) Destroy(spawnedRowObjects[i]);
+            if (spawnedList[i] != null) Destroy(spawnedList[i]);
         }
-        spawnedRowObjects.Clear();
+        spawnedList.Clear();
 
-        LeaderboardService.LeaderboardEntry[] entries = resp.entries;
         if (entries == null || entries.Length == 0)
         {
+            GameObject emptyObj = CreateUIObject("EmptyPlaceholder", columnContent);
+            spawnedList.Add(emptyObj);
+            RectTransform ert = emptyObj.GetComponent<RectTransform>();
+            ert.sizeDelta = new Vector2(0f, 52f);
+            LayoutElement ele = emptyObj.AddComponent<LayoutElement>();
+            ele.preferredHeight = 52f;
+            ele.minHeight = 52f;
+
+            string emptyMsg = needsSqlUpdate
+                ? GameLocalization.T("SQL güncellenince\naktif olur", "Available after\nSQL update")
+                : GameLocalization.T("Henüz skor yok", "No scores yet");
+            TextMeshProUGUI emptyTxt = CreateLabel(emptyObj.transform, "EmptyTxt", emptyMsg,
+                new Vector2(0.05f, 0.08f), new Vector2(0.95f, 0.92f), 9f, 13f, TextAlignmentOptions.Center, new Color(0.45f, 0.40f, 0.34f, 0.85f), false);
+            emptyTxt.textWrappingMode = TextWrappingModes.Normal;
             return;
         }
+
+        Color scoreColor = isEasyColumn
+            ? new Color(0.10f, 0.56f, 0.28f, 1f)
+            : new Color(0.76f, 0.22f, 0.18f, 1f);
 
         for (int i = 0; i < entries.Length; i++)
         {
             LeaderboardService.LeaderboardEntry entry = entries[i];
             if (entry == null) continue;
 
-            GameObject rowObj = CreateUIObject($"Row_{entry.rank}", leaderboardListContent);
-            spawnedRowObjects.Add(rowObj);
+            GameObject rowObj = CreateUIObject($"Row_{entry.rank}", columnContent);
+            spawnedList.Add(rowObj);
 
             RectTransform rowRt = rowObj.GetComponent<RectTransform>();
-            rowRt.sizeDelta = new Vector2(0f, 44f);
+            rowRt.sizeDelta = new Vector2(0f, 46f);
             LayoutElement le = rowObj.AddComponent<LayoutElement>();
-            le.preferredHeight = 44f;
-            le.minHeight = 44f;
+            le.preferredHeight = 46f;
+            le.minHeight = 46f;
 
             Image rowBg = rowObj.AddComponent<Image>();
             rowBg.sprite = roundedCardSprite;
@@ -866,7 +1019,9 @@ public class LeaderboardAndProfileUI : MonoBehaviour
 
             if (entry.is_me)
             {
-                rowBg.color = new Color(0.76f, 0.96f, 0.80f, 1f);
+                rowBg.color = isEasyColumn
+                    ? new Color(0.74f, 0.96f, 0.80f, 1f)
+                    : new Color(1.00f, 0.84f, 0.80f, 1f);
             }
             else if (entry.rank == 1)
             {
@@ -883,12 +1038,13 @@ public class LeaderboardAndProfileUI : MonoBehaviour
             else
             {
                 rowBg.color = (i % 2 == 0)
-                    ? new Color(1.00f, 0.98f, 0.93f, 1f)
-                    : new Color(0.97f, 0.94f, 0.87f, 1f);
+                    ? new Color(1.00f, 0.98f, 0.94f, 1f)
+                    : new Color(0.96f, 0.93f, 0.87f, 1f);
             }
 
+            // Sol: Sıra rozeti (#1, #2, ...)
             GameObject rankBadge = CreateUIObject("RankBadge", rowObj.transform);
-            SetAnchors(rankBadge, new Vector2(0.02f, 0.14f), new Vector2(0.18f, 0.86f));
+            SetAnchors(rankBadge, new Vector2(0.025f, 0.16f), new Vector2(0.245f, 0.84f));
             Image rankBg = rankBadge.AddComponent<Image>();
             rankBg.sprite = roundedPillSprite;
             rankBg.type = Image.Type.Sliced;
@@ -898,27 +1054,27 @@ public class LeaderboardAndProfileUI : MonoBehaviour
                          : new Color(0.32f, 0.26f, 0.20f, 0.85f);
 
             CreateLabel(rankBadge.transform, "Txt", $"#{entry.rank}",
-                Vector2.zero, Vector2.one, 10f, 16f, TextAlignmentOptions.Center, Color.white, true);
+                Vector2.zero, Vector2.one, 8.5f, 13.5f, TextAlignmentOptions.Center, Color.white, true);
 
+            // Orta-sol: Mini karakter avatarı
             GameObject avObj = CreateUIObject("CharAvatar", rowObj.transform);
-            SetAnchors(avObj, new Vector2(0.20f, 0.10f), new Vector2(0.32f, 0.90f));
+            SetAnchors(avObj, new Vector2(0.255f, 0.12f), new Vector2(0.415f, 0.88f));
             Image avImg = avObj.AddComponent<Image>();
             avImg.sprite = GetCharacterAvatarSprite(entry.character_id);
             avImg.preserveAspect = true;
 
-            string displayName = entry.is_me ? $"{entry.username} (SEN)" : entry.username;
+            // Sağ üst: Oyuncu adı | Sağ alt: Skor (yarım genişlikte taşma olmadan tertemiz görünür)
+            string displayName = entry.is_me ? $"{entry.username} ★" : entry.username;
             Color nameCol = entry.is_me
-                ? new Color(0.08f, 0.42f, 0.18f, 1f)
+                ? new Color(0.08f, 0.40f, 0.18f, 1f)
                 : new Color(0.18f, 0.14f, 0.10f, 1f);
 
             CreateLabel(rowObj.transform, "Username", displayName,
-                new Vector2(0.34f, 0.12f), new Vector2(0.73f, 0.88f), 11f, 17f, TextAlignmentOptions.Left, nameCol, false);
+                new Vector2(0.43f, 0.49f), new Vector2(0.97f, 0.94f), 8f, 13f, TextAlignmentOptions.Left, nameCol, false);
 
-            CreateLabel(rowObj.transform, "Score", entry.best_score.ToString(),
-                new Vector2(0.74f, 0.12f), new Vector2(0.97f, 0.88f), 12f, 19f, TextAlignmentOptions.Right, new Color(0.16f, 0.46f, 0.84f, 1f), false);
+            CreateLabel(rowObj.transform, "Score", GameLocalization.T($"{entry.best_score} PUAN", $"{entry.best_score} PTS"),
+                new Vector2(0.43f, 0.06f), new Vector2(0.97f, 0.48f), 8.5f, 13.5f, TextAlignmentOptions.Left, scoreColor, false);
         }
-
-        RefreshAllUI();
     }
 
     // =========================================================================

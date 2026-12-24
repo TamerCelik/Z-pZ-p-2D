@@ -6,8 +6,8 @@ using UnityEngine.Networking;
 using UnityEngine.SceneManagement;
 
 /// <summary>
-/// Supabase REST/RPC üzerinden benzersiz kullanıcı adı, misafir (Guest) başlangıcı,
-/// skor senkronizasyonu ve global liderlik tablosunu yöneten servis.
+/// Supabase REST/RPC üzerinden benzersiz kullanıcı adı, rastgele oyun temalı başlangıç adı,
+/// Kolay / Zor mod ayrı skor senkronizasyonu ve ikili global liderlik tablosunu yöneten servis.
 /// Ekstra SDK gerektirmez; saf UnityWebRequest ile hem PC hem Android'de çalışır.
 /// </summary>
 public class LeaderboardService : MonoBehaviour
@@ -19,7 +19,11 @@ public class LeaderboardService : MonoBehaviour
     private const string UsernameKey = "LB_Username_v1";
     private const string IsGuestKey = "LB_IsGuest_v1";
     private const string BestScoreKey = "HighScore";
+    private const string EasyBestScoreKey = "HighScore_Easy";
+    private const string HardBestScoreKey = "HighScore_Hard";
     private const string RankKey = "LB_Rank_v1";
+    private const string EasyRankKey = "LB_Rank_Easy_v1";
+    private const string HardRankKey = "LB_Rank_Hard_v1";
     private const string TotalPlayersKey = "LB_TotalPlayers_v1";
 
     [Serializable]
@@ -32,13 +36,27 @@ public class LeaderboardService : MonoBehaviour
     }
 
     [Serializable]
+    private class DualSyncRequestPayload
+    {
+        public string p_device_secret;
+        public string p_default_username;
+        public int p_easy_score;
+        public int p_hard_score;
+        public string p_character_id;
+    }
+
+    [Serializable]
     public class SyncPlayerResponse
     {
         public string username;
         public bool is_guest;
         public int best_score;
+        public int easy_best_score;
+        public int hard_best_score;
         public string character_id;
         public int rank;
+        public int easy_rank;
+        public int hard_rank;
         public int total_players;
     }
 
@@ -78,24 +96,51 @@ public class LeaderboardService : MonoBehaviour
     }
 
     [Serializable]
+    public class DualMeInfo
+    {
+        public string username;
+        public bool is_guest;
+        public int easy_best_score;
+        public int hard_best_score;
+        public int easy_rank;
+        public int hard_rank;
+        public string character_id;
+    }
+
+    [Serializable]
     public class LeaderboardResponse
     {
         public LeaderboardEntry[] entries;
         public LeaderboardEntry me;
     }
 
+    [Serializable]
+    public class DualLeaderboardResponse
+    {
+        public LeaderboardEntry[] easy_entries;
+        public LeaderboardEntry[] hard_entries;
+        public DualMeInfo me;
+        public bool usedLegacyFallback;
+    }
+
     public static LeaderboardService Instance { get; private set; }
 
     public event Action OnProfileUpdated;
     public event Action<LeaderboardResponse> OnLeaderboardUpdated;
+    public event Action<DualLeaderboardResponse> OnDualLeaderboardUpdated;
 
     public string CurrentUsername { get; private set; }
     public bool IsGuest { get; private set; } = true;
     public int BestScore { get; private set; }
+    public int EasyBestScore { get; private set; }
+    public int HardBestScore { get; private set; }
     public int CurrentRank { get; private set; }
+    public int EasyRank { get; private set; }
+    public int HardRank { get; private set; }
     public int TotalPlayers { get; private set; }
     public bool IsSyncing { get; private set; }
     public LeaderboardResponse CachedLeaderboard { get; private set; }
+    public DualLeaderboardResponse CachedDualLeaderboard { get; private set; }
 
     private string deviceSecret;
 
@@ -147,12 +192,12 @@ public class LeaderboardService : MonoBehaviour
     private void HandleSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         LeaderboardAndProfileUI.AttachToCurrentScene();
-        SyncPlayerScore(PlayerPrefs.GetInt(BestScoreKey, 0), null);
+        SyncPlayerScore(BestScore, null);
     }
 
     private void HandleShopStateChanged()
     {
-        SyncPlayerScore(PlayerPrefs.GetInt(BestScoreKey, 0), null);
+        SyncPlayerScore(BestScore, null);
     }
 
     private void LoadLocalIdentity()
@@ -165,36 +210,91 @@ public class LeaderboardService : MonoBehaviour
         }
 
         CurrentUsername = PlayerPrefs.GetString(UsernameKey, string.Empty);
-        if (string.IsNullOrEmpty(CurrentUsername))
+        if (string.IsNullOrEmpty(CurrentUsername) || CurrentUsername.StartsWith("Guest_", StringComparison.OrdinalIgnoreCase))
         {
-            CurrentUsername = "Guest_" + UnityEngine.Random.Range(1000, 9999);
+            CurrentUsername = GenerateRandomGameUsername();
             PlayerPrefs.SetString(UsernameKey, CurrentUsername);
             PlayerPrefs.SetInt(IsGuestKey, 1);
         }
 
         IsGuest = PlayerPrefs.GetInt(IsGuestKey, 1) == 1;
-        BestScore = PlayerPrefs.GetInt(BestScoreKey, 0);
+        int legacyBest = PlayerPrefs.GetInt(BestScoreKey, 0);
+        EasyBestScore = PlayerPrefs.GetInt(EasyBestScoreKey, 0);
+        HardBestScore = PlayerPrefs.GetInt(HardBestScoreKey, legacyBest);
+        BestScore = Mathf.Max(legacyBest, Mathf.Max(EasyBestScore, HardBestScore));
+
         CurrentRank = PlayerPrefs.GetInt(RankKey, 0);
+        EasyRank = PlayerPrefs.GetInt(EasyRankKey, 0);
+        HardRank = PlayerPrefs.GetInt(HardRankKey, CurrentRank);
         TotalPlayers = PlayerPrefs.GetInt(TotalPlayersKey, 0);
         PlayerPrefs.Save();
     }
 
+    public static string GenerateRandomGameUsername()
+    {
+        string[] prefixes =
+        {
+            "ZipZip", "Bulut", "Yildiz", "Uzay", "Mochi", "Roket", "Pembe", "Piksel",
+            "Turbo", "Galaksi", "Seker", "Kiraz", "Ananas", "Pofuduk", "Yayli", "Minik"
+        };
+        string[] nouns =
+        {
+            "Pati", "Kurbaga", "Ziplak", "Kedi", "Tavsan", "Ninja",
+            "Kalkan", "Astronot", "Civciv", "Maske", "Kus", "Avci"
+        };
+
+        string prefix = prefixes[UnityEngine.Random.Range(0, prefixes.Length)];
+        string noun = nouns[UnityEngine.Random.Range(0, nouns.Length)];
+        string combined = prefix + noun;
+        if (combined.Length > 13)
+        {
+            combined = combined.Substring(0, 13);
+        }
+        return combined + UnityEngine.Random.Range(10, 99);
+    }
+
     public void SubmitScore(int score, Action<SyncPlayerResponse> onComplete = null)
     {
-        int best = Mathf.Max(score, PlayerPrefs.GetInt(BestScoreKey, 0));
-        if (best > BestScore)
+        SubmitScore(score, GameManager.IsEasyMode, onComplete);
+    }
+
+    public void SubmitScore(int score, bool isEasyMode, Action<SyncPlayerResponse> onComplete = null)
+    {
+        int clamped = Mathf.Max(0, score);
+        if (isEasyMode)
         {
-            BestScore = best;
-            PlayerPrefs.SetInt(BestScoreKey, BestScore);
-            PlayerPrefs.Save();
+            if (clamped > EasyBestScore)
+            {
+                EasyBestScore = clamped;
+                PlayerPrefs.SetInt(EasyBestScoreKey, EasyBestScore);
+            }
         }
-        SyncPlayerScore(best, onComplete);
+        else
+        {
+            if (clamped > HardBestScore)
+            {
+                HardBestScore = clamped;
+                PlayerPrefs.SetInt(HardBestScoreKey, HardBestScore);
+            }
+        }
+
+        BestScore = Mathf.Max(BestScore, Mathf.Max(EasyBestScore, HardBestScore));
+        PlayerPrefs.SetInt(BestScoreKey, BestScore);
+        PlayerPrefs.Save();
+
+        StartCoroutine(SyncPlayerRoutine(EasyBestScore, HardBestScore, onComplete));
     }
 
     public void SyncPlayerScore(int score, Action<SyncPlayerResponse> onComplete)
     {
-        int highest = Mathf.Max(score, PlayerPrefs.GetInt(BestScoreKey, 0));
-        StartCoroutine(SyncPlayerRoutine(highest, onComplete));
+        int easy = Mathf.Max(EasyBestScore, PlayerPrefs.GetInt(EasyBestScoreKey, 0));
+        int hard = Mathf.Max(HardBestScore, PlayerPrefs.GetInt(HardBestScoreKey, 0));
+        if (score > Mathf.Max(easy, hard))
+        {
+            if (GameManager.IsEasyMode) easy = Mathf.Max(easy, score);
+            else hard = Mathf.Max(hard, score);
+        }
+        StartCoroutine(SyncPlayerRoutine(easy, hard, onComplete));
     }
 
     public void ChangeUsername(string newUsername, Action<bool, string> onComplete)
@@ -204,46 +304,80 @@ public class LeaderboardService : MonoBehaviour
 
     public void FetchLeaderboard(int limit = 50, Action<bool, LeaderboardResponse> onComplete = null)
     {
-        StartCoroutine(FetchLeaderboardRoutine(limit, onComplete));
+        StartCoroutine(FetchDualLeaderboardRoutine(limit, (ok, dual) =>
+        {
+            if (ok && dual != null)
+            {
+                LeaderboardResponse legacyView = new LeaderboardResponse
+                {
+                    entries = dual.hard_entries != null && dual.hard_entries.Length > 0 ? dual.hard_entries : dual.easy_entries
+                };
+                CachedLeaderboard = legacyView;
+                OnLeaderboardUpdated?.Invoke(legacyView);
+                onComplete?.Invoke(true, legacyView);
+            }
+            else
+            {
+                onComplete?.Invoke(false, null);
+            }
+        }));
     }
 
-    private IEnumerator SyncPlayerRoutine(int score, Action<SyncPlayerResponse> onComplete)
+    public void FetchDualLeaderboard(int limit = 50, Action<bool, DualLeaderboardResponse> onComplete = null)
+    {
+        StartCoroutine(FetchDualLeaderboardRoutine(limit, onComplete));
+    }
+
+    private IEnumerator SyncPlayerRoutine(int easyScore, int hardScore, Action<SyncPlayerResponse> onComplete)
     {
         IsSyncing = true;
+
+        // 1) Yeni ikili (Kolay + Zor) RPC'yi dene
+        DualSyncRequestPayload dualPayload = new DualSyncRequestPayload
+        {
+            p_device_secret = deviceSecret,
+            p_default_username = CurrentUsername,
+            p_easy_score = Mathf.Max(0, easyScore),
+            p_hard_score = Mathf.Max(0, hardScore),
+            p_character_id = CharacterShopData.GetSelectedCharacterId()
+        };
+
+        using (UnityWebRequest reqV2 = CreateRpcRequest("rpc_sync_player_v2", JsonUtility.ToJson(dualPayload)))
+        {
+            yield return reqV2.SendWebRequest();
+            if (reqV2.result == UnityWebRequest.Result.Success)
+            {
+                IsSyncing = false;
+                SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(reqV2.downloadHandler.text);
+                if (resp != null && !string.IsNullOrEmpty(resp.username))
+                {
+                    ApplySyncResponse(resp, isDual: true);
+                    onComplete?.Invoke(resp);
+                    yield break;
+                }
+            }
+        }
+
+        // 2) Eski tekli RPC yedeği (v2 SQL henüz çalıştırılmadıysa sorunsuz çalışmaya devam etsin)
         SyncRequestPayload payload = new SyncRequestPayload
         {
             p_device_secret = deviceSecret,
             p_default_username = CurrentUsername,
-            p_score = Mathf.Max(0, score),
+            p_score = Mathf.Max(0, Mathf.Max(easyScore, hardScore)),
             p_character_id = CharacterShopData.GetSelectedCharacterId()
         };
 
-        string json = JsonUtility.ToJson(payload);
-        using (UnityWebRequest req = CreateRpcRequest("rpc_sync_player", json))
+        using (UnityWebRequest req = CreateRpcRequest("rpc_sync_player", JsonUtility.ToJson(payload)))
         {
             yield return req.SendWebRequest();
             IsSyncing = false;
 
             if (req.result == UnityWebRequest.Result.Success)
             {
-                string body = req.downloadHandler.text;
-                SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(body);
+                SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(req.downloadHandler.text);
                 if (resp != null && !string.IsNullOrEmpty(resp.username))
                 {
-                    CurrentUsername = resp.username;
-                    IsGuest = resp.is_guest;
-                    BestScore = Mathf.Max(BestScore, resp.best_score);
-                    CurrentRank = resp.rank;
-                    TotalPlayers = resp.total_players;
-
-                    PlayerPrefs.SetString(UsernameKey, CurrentUsername);
-                    PlayerPrefs.SetInt(IsGuestKey, IsGuest ? 1 : 0);
-                    PlayerPrefs.SetInt(BestScoreKey, BestScore);
-                    PlayerPrefs.SetInt(RankKey, CurrentRank);
-                    PlayerPrefs.SetInt(TotalPlayersKey, TotalPlayers);
-                    PlayerPrefs.Save();
-
-                    OnProfileUpdated?.Invoke();
+                    ApplySyncResponse(resp, isDual: false);
                     onComplete?.Invoke(resp);
                     yield break;
                 }
@@ -252,18 +386,57 @@ public class LeaderboardService : MonoBehaviour
         }
     }
 
+    private void ApplySyncResponse(SyncPlayerResponse resp, bool isDual)
+    {
+        CurrentUsername = resp.username;
+        IsGuest = resp.is_guest;
+
+        if (isDual)
+        {
+            EasyBestScore = Mathf.Max(EasyBestScore, resp.easy_best_score);
+            HardBestScore = Mathf.Max(HardBestScore, resp.hard_best_score);
+            EasyRank = resp.easy_rank;
+            HardRank = resp.hard_rank;
+            BestScore = Mathf.Max(EasyBestScore, HardBestScore);
+            CurrentRank = HardRank > 0 ? HardRank : EasyRank;
+        }
+        else
+        {
+            HardBestScore = Mathf.Max(HardBestScore, resp.best_score);
+            BestScore = Mathf.Max(BestScore, Mathf.Max(EasyBestScore, HardBestScore));
+            CurrentRank = resp.rank;
+            HardRank = resp.rank;
+        }
+
+        TotalPlayers = resp.total_players;
+
+        PlayerPrefs.SetString(UsernameKey, CurrentUsername);
+        PlayerPrefs.SetInt(IsGuestKey, IsGuest ? 1 : 0);
+        PlayerPrefs.SetInt(EasyBestScoreKey, EasyBestScore);
+        PlayerPrefs.SetInt(HardBestScoreKey, HardBestScore);
+        PlayerPrefs.SetInt(BestScoreKey, BestScore);
+        PlayerPrefs.SetInt(EasyRankKey, EasyRank);
+        PlayerPrefs.SetInt(HardRankKey, HardRank);
+        PlayerPrefs.SetInt(RankKey, CurrentRank);
+        PlayerPrefs.SetInt(TotalPlayersKey, TotalPlayers);
+        PlayerPrefs.Save();
+
+        OnProfileUpdated?.Invoke();
+    }
+
     private IEnumerator ChangeUsernameRoutine(string newUsername, Action<bool, string> onComplete)
     {
         string trimmed = newUsername != null ? newUsername.Trim() : string.Empty;
         if (trimmed.Length < 3 || trimmed.Length > 16)
         {
-            onComplete?.Invoke(false, "Kullanıcı adı 3 ile 16 karakter arasında olmalı!");
+            onComplete?.Invoke(false, GameLocalization.T(
+                "Kullanıcı adı 3 ile 16 karakter arasında olmalı!",
+                "Username must be 3 to 16 characters!"));
             yield break;
         }
 
         // İlk olarak oyuncunun sunucuda kaydı olduğundan emin ol
-        bool synced = false;
-        yield return SyncPlayerRoutine(BestScore, _ => synced = true);
+        yield return SyncPlayerRoutine(EasyBestScore, HardBestScore, null);
 
         ChangeUsernamePayload payload = new ChangeUsernamePayload
         {
@@ -278,7 +451,9 @@ public class LeaderboardService : MonoBehaviour
 
             if (req.result != UnityWebRequest.Result.Success)
             {
-                onComplete?.Invoke(false, "Bağlantı hatası! İnternetini kontrol et.");
+                onComplete?.Invoke(false, GameLocalization.T(
+                    "Bağlantı hatası! İnternetini kontrol et.",
+                    "Connection error! Check your internet."));
                 yield break;
             }
 
@@ -292,31 +467,83 @@ public class LeaderboardService : MonoBehaviour
                 PlayerPrefs.Save();
 
                 OnProfileUpdated?.Invoke();
-                FetchLeaderboard(50, null);
-                onComplete?.Invoke(true, $"Kullanıcı adın '{CurrentUsername}' olarak kaydedildi!");
+                FetchDualLeaderboard(50, null);
+                onComplete?.Invoke(true, GameLocalization.T(
+                    $"Kullanıcı adın '{CurrentUsername}' olarak kaydedildi!",
+                    $"Username saved as '{CurrentUsername}'!"));
             }
             else
             {
-                string msg = (resp != null && !string.IsNullOrEmpty(resp.message))
-                    ? resp.message
-                    : "Bu kullanıcı adı zaten alınmış!";
+                string msg = GameLocalization.IsEnglish
+                    ? (resp != null && resp.error == "length"
+                        ? "Username must be 3 to 16 characters!"
+                        : "This username is already taken!")
+                    : ((resp != null && !string.IsNullOrEmpty(resp.message))
+                        ? resp.message
+                        : "Bu kullanıcı adı zaten alınmış!");
                 onComplete?.Invoke(false, msg);
             }
         }
     }
 
-    private IEnumerator FetchLeaderboardRoutine(int limit, Action<bool, LeaderboardResponse> onComplete)
+    private IEnumerator FetchDualLeaderboardRoutine(int limit, Action<bool, DualLeaderboardResponse> onComplete)
     {
-        // Tabloyu çekmeden önce oyuncunun güncel skorunu eşitle
-        yield return SyncPlayerRoutine(PlayerPrefs.GetInt(BestScoreKey, 0), null);
+        // Tabloyu çekmeden önce oyuncunun güncel Kolay & Zor skorlarını eşitle
+        yield return SyncPlayerRoutine(EasyBestScore, HardBestScore, null);
 
         GetLeaderboardPayload payload = new GetLeaderboardPayload
         {
             p_device_secret = deviceSecret,
             p_limit = Mathf.Clamp(limit, 1, 100)
         };
-
         string json = JsonUtility.ToJson(payload);
+
+        // 1) Yeni ikili (Kolay + Zor) liderlik tablosu RPC'sini dene
+        using (UnityWebRequest reqV2 = CreateRpcRequest("rpc_get_leaderboard_v2", json))
+        {
+            yield return reqV2.SendWebRequest();
+
+            if (reqV2.result == UnityWebRequest.Result.Success)
+            {
+                DualLeaderboardResponse dual = JsonUtility.FromJson<DualLeaderboardResponse>(reqV2.downloadHandler.text);
+                if (dual != null)
+                {
+                    if (dual.easy_entries == null) dual.easy_entries = Array.Empty<LeaderboardEntry>();
+                    if (dual.hard_entries == null) dual.hard_entries = Array.Empty<LeaderboardEntry>();
+                    dual.usedLegacyFallback = false;
+
+                    if (dual.me != null && !string.IsNullOrEmpty(dual.me.username))
+                    {
+                        CurrentUsername = dual.me.username;
+                        IsGuest = dual.me.is_guest;
+                        EasyBestScore = Mathf.Max(EasyBestScore, dual.me.easy_best_score);
+                        HardBestScore = Mathf.Max(HardBestScore, dual.me.hard_best_score);
+                        BestScore = Mathf.Max(EasyBestScore, HardBestScore);
+                        EasyRank = dual.me.easy_rank;
+                        HardRank = dual.me.hard_rank;
+                        CurrentRank = HardRank > 0 ? HardRank : EasyRank;
+
+                        PlayerPrefs.SetString(UsernameKey, CurrentUsername);
+                        PlayerPrefs.SetInt(IsGuestKey, IsGuest ? 1 : 0);
+                        PlayerPrefs.SetInt(EasyBestScoreKey, EasyBestScore);
+                        PlayerPrefs.SetInt(HardBestScoreKey, HardBestScore);
+                        PlayerPrefs.SetInt(BestScoreKey, BestScore);
+                        PlayerPrefs.SetInt(EasyRankKey, EasyRank);
+                        PlayerPrefs.SetInt(HardRankKey, HardRank);
+                        PlayerPrefs.SetInt(RankKey, CurrentRank);
+                        PlayerPrefs.Save();
+                        OnProfileUpdated?.Invoke();
+                    }
+
+                    CachedDualLeaderboard = dual;
+                    OnDualLeaderboardUpdated?.Invoke(dual);
+                    onComplete?.Invoke(true, dual);
+                    yield break;
+                }
+            }
+        }
+
+        // 2) Yedek: Eski tekli liderlik RPC'si (v2 SQL henüz kurulmadıysa Zor sütununa aktar)
         using (UnityWebRequest req = CreateRpcRequest("rpc_get_leaderboard", json))
         {
             yield return req.SendWebRequest();
@@ -327,29 +554,41 @@ public class LeaderboardService : MonoBehaviour
                 yield break;
             }
 
-            string raw = req.downloadHandler.text;
-            LeaderboardResponse resp = JsonUtility.FromJson<LeaderboardResponse>(raw);
-            if (resp != null)
+            LeaderboardResponse legacy = JsonUtility.FromJson<LeaderboardResponse>(req.downloadHandler.text);
+            if (legacy != null)
             {
-                if (resp.entries == null) resp.entries = Array.Empty<LeaderboardEntry>();
-                if (resp.me != null && !string.IsNullOrEmpty(resp.me.username))
+                if (legacy.entries == null) legacy.entries = Array.Empty<LeaderboardEntry>();
+                if (legacy.me != null && !string.IsNullOrEmpty(legacy.me.username))
                 {
-                    CurrentUsername = resp.me.username;
-                    IsGuest = resp.me.is_guest;
-                    CurrentRank = resp.me.rank;
-                    BestScore = Mathf.Max(BestScore, resp.me.best_score);
+                    CurrentUsername = legacy.me.username;
+                    IsGuest = legacy.me.is_guest;
+                    CurrentRank = legacy.me.rank;
+                    HardRank = legacy.me.rank;
+                    HardBestScore = Mathf.Max(HardBestScore, legacy.me.best_score);
+                    BestScore = Mathf.Max(BestScore, HardBestScore);
 
                     PlayerPrefs.SetString(UsernameKey, CurrentUsername);
                     PlayerPrefs.SetInt(IsGuestKey, IsGuest ? 1 : 0);
                     PlayerPrefs.SetInt(RankKey, CurrentRank);
+                    PlayerPrefs.SetInt(HardRankKey, HardRank);
+                    PlayerPrefs.SetInt(HardBestScoreKey, HardBestScore);
                     PlayerPrefs.SetInt(BestScoreKey, BestScore);
                     PlayerPrefs.Save();
                     OnProfileUpdated?.Invoke();
                 }
 
-                CachedLeaderboard = resp;
-                OnLeaderboardUpdated?.Invoke(resp);
-                onComplete?.Invoke(true, resp);
+                DualLeaderboardResponse wrapped = new DualLeaderboardResponse
+                {
+                    easy_entries = Array.Empty<LeaderboardEntry>(),
+                    hard_entries = legacy.entries,
+                    usedLegacyFallback = true
+                };
+
+                CachedLeaderboard = legacy;
+                CachedDualLeaderboard = wrapped;
+                OnLeaderboardUpdated?.Invoke(legacy);
+                OnDualLeaderboardUpdated?.Invoke(wrapped);
+                onComplete?.Invoke(true, wrapped);
             }
             else
             {

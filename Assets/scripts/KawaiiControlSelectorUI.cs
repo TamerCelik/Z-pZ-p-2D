@@ -19,10 +19,18 @@ public class KawaiiControlSelectorUI : MonoBehaviour
     private Image joystickCardImg;
     private Image dpadCardImg;
     private RectTransform starBadgeRt;
+    private RectTransform langStarBadgeRt;
+    private Image trLangBtnImg;
+    private Image enLangBtnImg;
+    private RectTransform trLangBtnRt;
+    private RectTransform enLangBtnRt;
+    private TextMeshProUGUI tamamBtnLabel;
 
     private static Sprite cachedJoystickSprite;
     private static Sprite cachedDpadSprite;
     private static Sprite cachedStarSprite;
+    private static Sprite cachedLangTrSprite;
+    private static Sprite cachedLangEnSprite;
 
     /// <summary>
     /// Kayıtlı kontrol modunu okur; eski jiroskop (1) veya geçersiz değerleri 0 (Yön Tuşları) olarak normalize eder.
@@ -57,8 +65,15 @@ public class KawaiiControlSelectorUI : MonoBehaviour
 
     private void OnEnable()
     {
+        GameLocalization.OnLanguageChanged += RefreshLanguageVisuals;
         HideLegacyControlButtons(transform);
         RefreshVisuals(GetNormalizedControlMode());
+        RefreshLanguageVisuals();
+    }
+
+    private void OnDisable()
+    {
+        GameLocalization.OnLanguageChanged -= RefreshLanguageVisuals;
     }
 
     private void BuildUI(Transform panelTr)
@@ -70,7 +85,7 @@ public class KawaiiControlSelectorUI : MonoBehaviour
 
         // Sol Kart Yuvası: JOYSTİCK (Mockup oranlarıyla birebir hizalı)
         GameObject joySlot = CreateUIObject("KawaiiSlot_Joystick", panelTr);
-        SetNormalizedRect(joySlot, new Vector2(0.084f, 0.264f), new Vector2(0.476f, 0.456f));
+        SetNormalizedRect(joySlot, new Vector2(0.084f, 0.285f), new Vector2(0.476f, 0.468f));
 
         GameObject joyCardObj = CreateUIObject("Card_Joystick", joySlot.transform);
         SetNormalizedRect(joyCardObj, Vector2.zero, Vector2.one);
@@ -91,7 +106,7 @@ public class KawaiiControlSelectorUI : MonoBehaviour
 
         // Sağ Kart Yuvası: YÖN TUŞLARI
         GameObject dpadSlot = CreateUIObject("KawaiiSlot_Dpad", panelTr);
-        SetNormalizedRect(dpadSlot, new Vector2(0.524f, 0.264f), new Vector2(0.916f, 0.456f));
+        SetNormalizedRect(dpadSlot, new Vector2(0.524f, 0.285f), new Vector2(0.916f, 0.468f));
 
         GameObject dpadCardObj = CreateUIObject("Card_Dpad", dpadSlot.transform);
         SetNormalizedRect(dpadCardObj, Vector2.zero, Vector2.one);
@@ -123,6 +138,119 @@ public class KawaiiControlSelectorUI : MonoBehaviour
         starImg.sprite = cachedStarSprite;
         starImg.preserveAspect = true;
         starImg.raycastTarget = false;
+
+        // Dil Seçim Çubuğu (TÜRKÇE | ENGLISH) — Kontrol kartları ile TAMAM butonu arasında
+        BuildLanguageSelector(panelTr);
+        RefreshLanguageVisuals();
+    }
+
+    private void BuildLanguageSelector(Transform panelTr)
+    {
+        // Sol Dil Yuvası: TÜRKÇE (Mockup'ta JOYSTİCK kartının tam altında)
+        GameObject trSlot = CreateUIObject("KawaiiSlot_LangTR", panelTr);
+        SetNormalizedRect(trSlot, new Vector2(0.084f, 0.194f), new Vector2(0.476f, 0.270f));
+
+        trLangBtnImg = CreateLanguageSpriteButton(
+            trSlot.transform,
+            "Btn_LangTR",
+            cachedLangTrSprite,
+            205f / 90f,
+            out trLangBtnRt,
+            () => GameLocalization.SetLanguage(GameLanguage.Turkish));
+
+        // Sağ Dil Yuvası: ENGLISH (Mockup'ta YÖN TUŞLARI kartının tam altında)
+        GameObject enSlot = CreateUIObject("KawaiiSlot_LangEN", panelTr);
+        SetNormalizedRect(enSlot, new Vector2(0.524f, 0.194f), new Vector2(0.916f, 0.270f));
+
+        enLangBtnImg = CreateLanguageSpriteButton(
+            enSlot.transform,
+            "Btn_LangEN",
+            cachedLangEnSprite,
+            206f / 90f,
+            out enLangBtnRt,
+            () => GameLocalization.SetLanguage(GameLanguage.English));
+
+        // Seçili dil butonunun sol üst köşesindeki küçük altın yıldız rozeti
+        GameObject langStarObj = CreateUIObject("SelectedLangStarBadge", trLangBtnRt);
+        langStarBadgeRt = langStarObj.GetComponent<RectTransform>();
+        langStarBadgeRt.anchorMin = new Vector2(0f, 1f);
+        langStarBadgeRt.anchorMax = new Vector2(0f, 1f);
+        langStarBadgeRt.pivot = new Vector2(0.5f, 0.5f);
+        langStarBadgeRt.sizeDelta = new Vector2(28f, 28f);
+        langStarBadgeRt.anchoredPosition = new Vector2(6f, -4f);
+
+        Image langStarImg = langStarObj.AddComponent<Image>();
+        langStarImg.sprite = cachedStarSprite;
+        langStarImg.preserveAspect = true;
+        langStarImg.raycastTarget = false;
+    }
+
+    private static Image CreateLanguageSpriteButton(
+        Transform parent,
+        string name,
+        Sprite btnSprite,
+        float aspectRatio,
+        out RectTransform btnRt,
+        UnityEngine.Events.UnityAction onClick)
+    {
+        GameObject btnObj = CreateUIObject(name, parent);
+        SetNormalizedRect(btnObj, Vector2.zero, Vector2.one);
+        btnRt = btnObj.GetComponent<RectTransform>();
+
+        AspectRatioFitter arf = btnObj.AddComponent<AspectRatioFitter>();
+        arf.aspectMode = AspectRatioFitter.AspectMode.FitInParent;
+        arf.aspectRatio = aspectRatio;
+
+        Image img = btnObj.AddComponent<Image>();
+        img.sprite = btnSprite;
+        img.preserveAspect = true;
+        img.color = Color.white;
+
+        Button btn = btnObj.AddComponent<Button>();
+        ConfigureCardButtonColors(btn, img);
+        btn.onClick.AddListener(onClick);
+
+        return img;
+    }
+
+    private void RefreshLanguageVisuals()
+    {
+        bool isEn = GameLocalization.IsEnglish;
+        if (trLangBtnImg != null)
+        {
+            trLangBtnImg.color = !isEn ? Color.white : new Color(0.93f, 0.90f, 0.95f, 0.86f);
+        }
+        if (enLangBtnImg != null)
+        {
+            enLangBtnImg.color = isEn ? Color.white : new Color(0.93f, 0.90f, 0.95f, 0.86f);
+        }
+        if (trLangBtnRt != null)
+        {
+            trLangBtnRt.localScale = !isEn ? new Vector3(1.03f, 1.03f, 1f) : new Vector3(0.96f, 0.96f, 1f);
+        }
+        if (enLangBtnRt != null)
+        {
+            enLangBtnRt.localScale = isEn ? new Vector3(1.03f, 1.03f, 1f) : new Vector3(0.96f, 0.96f, 1f);
+        }
+
+        RectTransform activeLangRt = isEn ? enLangBtnRt : trLangBtnRt;
+        if (langStarBadgeRt != null && activeLangRt != null)
+        {
+            langStarBadgeRt.SetParent(activeLangRt, false);
+            langStarBadgeRt.anchorMin = new Vector2(0f, 1f);
+            langStarBadgeRt.anchorMax = new Vector2(0f, 1f);
+            langStarBadgeRt.pivot = new Vector2(0.5f, 0.5f);
+            langStarBadgeRt.sizeDelta = new Vector2(28f, 28f);
+            langStarBadgeRt.anchoredPosition = new Vector2(6f, -4f);
+            langStarBadgeRt.localScale = Vector3.one;
+            langStarBadgeRt.SetAsLastSibling();
+            langStarBadgeRt.gameObject.SetActive(true);
+        }
+
+        if (tamamBtnLabel != null)
+        {
+            tamamBtnLabel.text = GameLocalization.T("TAMAM", "OK");
+        }
     }
 
     private void HandleCardClicked(int selectedMode)
@@ -194,7 +322,7 @@ public class KawaiiControlSelectorUI : MonoBehaviour
         }
     }
 
-    private static void ConfigureTamamButton(Transform panelTr)
+    private void ConfigureTamamButton(Transform panelTr)
     {
         if (panelTr == null) return;
 
@@ -205,17 +333,17 @@ public class KawaiiControlSelectorUI : MonoBehaviour
         RectTransform rt = closeBtnTr.GetComponent<RectTransform>();
         if (rt != null)
         {
-            rt.anchorMin = new Vector2(0.195f, 0.162f);
-            rt.anchorMax = new Vector2(0.805f, 0.246f);
+            rt.anchorMin = new Vector2(0.195f, 0.102f);
+            rt.anchorMax = new Vector2(0.805f, 0.180f);
             rt.offsetMin = Vector2.zero;
             rt.offsetMax = Vector2.zero;
             rt.pivot = new Vector2(0.5f, 0.5f);
         }
 
-        TextMeshProUGUI tmp = closeBtnTr.GetComponentInChildren<TextMeshProUGUI>(true);
-        if (tmp != null)
+        tamamBtnLabel = closeBtnTr.GetComponentInChildren<TextMeshProUGUI>(true);
+        if (tamamBtnLabel != null)
         {
-            tmp.text = "TAMAM";
+            tamamBtnLabel.text = GameLocalization.T("TAMAM", "OK");
         }
     }
 
@@ -239,6 +367,10 @@ public class KawaiiControlSelectorUI : MonoBehaviour
             cachedDpadSprite = LoadResourceSprite("UI/settings_card_dpad");
         if (cachedStarSprite == null)
             cachedStarSprite = LoadResourceSprite("UI/settings_kawaii_star");
+        if (cachedLangTrSprite == null)
+            cachedLangTrSprite = LoadResourceSprite("UI/settings_btn_lang_tr");
+        if (cachedLangEnSprite == null)
+            cachedLangEnSprite = LoadResourceSprite("UI/settings_btn_lang_en");
     }
 
     private static Sprite LoadResourceSprite(string resourcePath)

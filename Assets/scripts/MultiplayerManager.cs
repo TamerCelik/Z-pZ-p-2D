@@ -303,11 +303,16 @@ public class MultiplayerManager : MonoBehaviour
     private Sprite btnRedSprite;
     private Sprite btnGreenSprite;
     private GameObject playModeSelectorObj;
+    private GameObject difficultySelectorObj;
+    private bool pendingModeIsDual;
     private GameObject lobbyModalObj;
+    private TextMeshProUGUI lobbyHeaderTitleText;
     private TextMeshProUGUI lobbyStatusText;
     private TextMeshProUGUI lobbyRoomCodeBigText;
     private TMP_InputField joinCodeInput;
     private Coroutine lobbyWaitCoroutine;
+    private GameObject inGameDifficultyModalObj;
+    private Action inGameDifficultyCallback;
 
     // Oyun İçi Düello HUD (Gelişmiş Piksel Arena Skorboard)
     private Sprite duelScoreboardFrameSprite;
@@ -370,6 +375,7 @@ public class MultiplayerManager : MonoBehaviour
         Instance = this;
         DontDestroyOnLoad(gameObject);
         SceneManager.sceneLoaded += OnSceneLoaded;
+        GameLocalization.OnLanguageChanged += HandleLanguageChanged;
     }
 
     private void Start()
@@ -380,8 +386,47 @@ public class MultiplayerManager : MonoBehaviour
     private void OnDestroy()
     {
         SceneManager.sceneLoaded -= OnSceneLoaded;
+        GameLocalization.OnLanguageChanged -= HandleLanguageChanged;
         CloseRealtimeSocket();
         if (Instance == this) Instance = null;
+    }
+
+    private void HandleLanguageChanged()
+    {
+        if (SceneManager.GetActiveScene().name == "MenuScene")
+        {
+            bool modeOpen = playModeSelectorObj != null && playModeSelectorObj.activeSelf;
+            bool diffOpen = difficultySelectorObj != null && difficultySelectorObj.activeSelf;
+            bool lobbyOpen = lobbyModalObj != null && lobbyModalObj.activeSelf;
+
+            if (playModeSelectorObj != null) Destroy(playModeSelectorObj);
+            if (difficultySelectorObj != null) Destroy(difficultySelectorObj);
+            if (lobbyModalObj != null) Destroy(lobbyModalObj);
+
+            playModeSelectorObj = null;
+            difficultySelectorObj = null;
+            lobbyModalObj = null;
+            lobbyHeaderTitleText = null;
+
+            Canvas canvas = FindPrimaryCanvas();
+            if (canvas != null)
+            {
+                EnsureStyleAssets();
+                BuildPlayModeSelector(canvas.transform);
+                BuildDifficultySelector(canvas.transform);
+                BuildLobbyModal(canvas.transform);
+                if (modeOpen && playModeSelectorObj != null) playModeSelectorObj.SetActive(true);
+                if (diffOpen && difficultySelectorObj != null) difficultySelectorObj.SetActive(true);
+                if (lobbyOpen && lobbyModalObj != null) OpenLobbyModal();
+            }
+        }
+        else if (inGameDifficultyModalObj != null)
+        {
+            bool wasOpen = inGameDifficultyModalObj.activeSelf;
+            Destroy(inGameDifficultyModalObj);
+            inGameDifficultyModalObj = null;
+            if (wasOpen) ShowInGameDifficultyPicker(inGameDifficultyCallback);
+        }
     }
 
     private void OnApplicationQuit()
@@ -392,7 +437,11 @@ public class MultiplayerManager : MonoBehaviour
     private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
     {
         playModeSelectorObj = null;
+        difficultySelectorObj = null;
         lobbyModalObj = null;
+        lobbyHeaderTitleText = null;
+        inGameDifficultyModalObj = null;
+        inGameDifficultyCallback = null;
 
         if (inActiveDuel && scene.name == "SampleScene")
         {
@@ -565,7 +614,9 @@ public class MultiplayerManager : MonoBehaviour
         {
             lastOppPauseShownName = OpponentName;
             string who = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
-            opponentPauseInfoText.text = $"{who} OYUNU DURDURDU!\nDEVAM ETMESİ BEKLENİYOR...";
+            opponentPauseInfoText.text = GameLocalization.T(
+                $"{who} OYUNU DURDURDU!\nDEVAM ETMESİ BEKLENİYOR...",
+                $"{who} PAUSED THE GAME!\nWAITING TO RESUME...");
         }
 
         bool shouldFreezeTime = localPaused || oppHold;
@@ -593,7 +644,7 @@ public class MultiplayerManager : MonoBehaviour
     {
         if (botCollider == null || botRb == null || platforms == null) return;
 
-        bool botOneWay = botSuperFeetTimer > 0f && botSelfRocketTimer <= 0f;
+        bool botOneWay = (GameManager.IsEasyMode || botSuperFeetTimer > 0f) && botSelfRocketTimer <= 0f;
         float botMinY = botCollider.bounds.min.y;
         bool rising = botRb.linearVelocity.y > 0.15f;
 
@@ -968,7 +1019,7 @@ public class MultiplayerManager : MonoBehaviour
             }
         }
 
-        LeaderboardService.EnsureInstance().SubmitScore(finalLocalScore);
+        LeaderboardService.EnsureInstance().SubmitScore(finalLocalScore, GameManager.IsEasyMode);
 
         if (OpponentAlive)
         {
@@ -1031,6 +1082,10 @@ public class MultiplayerManager : MonoBehaviour
         {
             BuildPlayModeSelector(canvas.transform);
         }
+        if (difficultySelectorObj == null)
+        {
+            BuildDifficultySelector(canvas.transform);
+        }
         if (lobbyModalObj == null)
         {
             BuildLobbyModal(canvas.transform);
@@ -1049,7 +1104,19 @@ public class MultiplayerManager : MonoBehaviour
         {
             BuildPlayModeSelector(canvas.transform);
         }
+        if (difficultySelectorObj == null)
+        {
+            BuildDifficultySelector(canvas.transform);
+        }
         if (playModeSelectorObj == null) return;
+
+        // Zorluk çubuğu zaten açıksa OYNA'ya tekrar basınca temizce kapat
+        if (difficultySelectorObj != null && difficultySelectorObj.activeSelf)
+        {
+            difficultySelectorObj.SetActive(false);
+            playModeSelectorObj.SetActive(false);
+            return;
+        }
 
         bool nextState = !playModeSelectorObj.activeSelf;
         if (nextState)
@@ -1070,34 +1137,171 @@ public class MultiplayerManager : MonoBehaviour
         CreatePixelMenuButton(
             playModeSelectorObj.transform,
             "SinglePlayerBtn",
-            "TEKLİ",
+            GameLocalization.T("TEKLİ", "SOLO"),
             new Vector2(0.00f, 0.00f),
             new Vector2(0.48f, 1.00f),
             btnGoldSprite != null ? btnGoldSprite : btnGreenSprite,
-            () =>
-            {
-                inActiveDuel = false;
-                localEliminated = false;
-                duelFinished = false;
-                Time.timeScale = 1f;
-                SceneManager.LoadScene(1);
-            });
+            () => OpenDifficultySelector(isDual: false));
 
         // Sağ: ÇİFTLİ (Ana menü AYARLAR turkuaz piksel buton stili)
         CreatePixelMenuButton(
             playModeSelectorObj.transform,
             "DualPlayerBtn",
-            "ÇİFTLİ",
+            GameLocalization.T("ÇİFTLİ", "2P DUEL"),
             new Vector2(0.52f, 0.00f),
             new Vector2(1.00f, 1.00f),
             btnCyanSprite,
-            () =>
-            {
-                if (playModeSelectorObj != null) playModeSelectorObj.SetActive(false);
-                OpenLobbyModal();
-            });
+            () => OpenDifficultySelector(isDual: true));
 
         playModeSelectorObj.SetActive(false);
+    }
+
+    private void BuildDifficultySelector(Transform canvasTr)
+    {
+        // TEKLİ / ÇİFTLİ ekranıyla birebir aynı konum ve piksel-art stilde KOLAY / ZOR seçim çubuğu
+        difficultySelectorObj = CreateUIObject("DifficultySelectorBar", canvasTr);
+        SetAnchors(difficultySelectorObj, new Vector2(0.18f, 0.546f), new Vector2(0.82f, 0.602f));
+
+        // Sol: KOLAY (Platform içinden geçerek zıplama — yeşil piksel buton)
+        CreatePixelMenuButton(
+            difficultySelectorObj.transform,
+            "EasyModeBtn",
+            GameLocalization.T("KOLAY", "EASY"),
+            new Vector2(0.00f, 0.00f),
+            new Vector2(0.48f, 1.00f),
+            btnGreenSprite != null ? btnGreenSprite : btnGoldSprite,
+            () => SelectDifficultyAndProceed(easyMode: true));
+
+        // Sağ: ZOR (Klasik katı platformlar — kırmızı piksel buton)
+        CreatePixelMenuButton(
+            difficultySelectorObj.transform,
+            "HardModeBtn",
+            GameLocalization.T("ZOR", "HARD"),
+            new Vector2(0.52f, 0.00f),
+            new Vector2(1.00f, 1.00f),
+            btnRedSprite != null ? btnRedSprite : btnPinkSprite,
+            () => SelectDifficultyAndProceed(easyMode: false));
+
+        difficultySelectorObj.SetActive(false);
+    }
+
+    private void OpenDifficultySelector(bool isDual)
+    {
+        pendingModeIsDual = isDual;
+        if (playModeSelectorObj != null) playModeSelectorObj.SetActive(false);
+
+        if (difficultySelectorObj == null)
+        {
+            Canvas canvas = FindPrimaryCanvas();
+            if (canvas != null) BuildDifficultySelector(canvas.transform);
+        }
+        if (difficultySelectorObj == null) return;
+
+        difficultySelectorObj.transform.SetAsLastSibling();
+        difficultySelectorObj.SetActive(true);
+    }
+
+    private void SelectDifficultyAndProceed(bool easyMode)
+    {
+        GameManager.IsEasyMode = easyMode;
+        if (difficultySelectorObj != null) difficultySelectorObj.SetActive(false);
+        if (playModeSelectorObj != null) playModeSelectorObj.SetActive(false);
+
+        if (pendingModeIsDual)
+        {
+            OpenLobbyModal();
+        }
+        else
+        {
+            inActiveDuel = false;
+            localEliminated = false;
+            duelFinished = false;
+            Time.timeScale = 1f;
+            SceneManager.LoadScene(1);
+        }
+    }
+
+    /// <summary>
+    /// Oyun içinde (Game Over / Pause -> TEKRAR OYNA) yeni maça başlamadan önce
+    /// TEKLİ/ÇİFTLİ stiliyle birebir aynı piksel-art KOLAY / ZOR seçimini gösterir.
+    /// </summary>
+    public void ShowInGameDifficultyPicker(Action onSelected)
+    {
+        Canvas canvas = FindPrimaryCanvas();
+        if (canvas == null)
+        {
+            onSelected?.Invoke();
+            return;
+        }
+
+        EnsureStyleAssets();
+        inGameDifficultyCallback = onSelected;
+
+        if (inGameDifficultyModalObj == null)
+        {
+            inGameDifficultyModalObj = CreateUIObject("InGameDifficultyModal", canvas.transform);
+            SetAnchors(inGameDifficultyModalObj, Vector2.zero, Vector2.one);
+
+            Image dim = inGameDifficultyModalObj.AddComponent<Image>();
+            dim.color = new Color(0.04f, 0.06f, 0.14f, 0.72f);
+
+            GameObject barWrap = CreateUIObject("DifficultyCard", inGameDifficultyModalObj.transform);
+            SetAnchors(barWrap, new Vector2(0.11f, 0.43f), new Vector2(0.89f, 0.61f));
+            Image cardBg = barWrap.AddComponent<Image>();
+            cardBg.sprite = cardSprite;
+            cardBg.type = Image.Type.Sliced;
+            cardBg.color = Color.white;
+
+            CreateLabel(barWrap.transform, "Title", GameLocalization.T("ZORLUK SEÇ", "SELECT DIFFICULTY"),
+                new Vector2(0.12f, 0.64f), new Vector2(0.82f, 0.92f), 14f, 22f, TextAlignmentOptions.Center, new Color(0.22f, 0.16f, 0.10f, 1f), false);
+
+            CreatePixelMenuButton(
+                barWrap.transform,
+                "CloseDiffBtn",
+                "X",
+                new Vector2(0.84f, 0.66f),
+                new Vector2(0.95f, 0.90f),
+                btnRedSprite,
+                () =>
+                {
+                    if (inGameDifficultyModalObj != null) inGameDifficultyModalObj.SetActive(false);
+                });
+
+            CreatePixelMenuButton(
+                barWrap.transform,
+                "InGameEasyBtn",
+                GameLocalization.T("KOLAY", "EASY"),
+                new Vector2(0.06f, 0.14f),
+                new Vector2(0.48f, 0.56f),
+                btnGreenSprite != null ? btnGreenSprite : btnGoldSprite,
+                () =>
+                {
+                    GameManager.IsEasyMode = true;
+                    if (inGameDifficultyModalObj != null) inGameDifficultyModalObj.SetActive(false);
+                    Action cb = inGameDifficultyCallback;
+                    inGameDifficultyCallback = null;
+                    cb?.Invoke();
+                });
+
+            CreatePixelMenuButton(
+                barWrap.transform,
+                "InGameHardBtn",
+                GameLocalization.T("ZOR", "HARD"),
+                new Vector2(0.52f, 0.14f),
+                new Vector2(0.94f, 0.56f),
+                btnRedSprite != null ? btnRedSprite : btnPinkSprite,
+                () =>
+                {
+                    GameManager.IsEasyMode = false;
+                    if (inGameDifficultyModalObj != null) inGameDifficultyModalObj.SetActive(false);
+                    Action cb = inGameDifficultyCallback;
+                    inGameDifficultyCallback = null;
+                    cb?.Invoke();
+                });
+        }
+
+        inGameDifficultyModalObj.transform.SetAsLastSibling();
+        inGameDifficultyModalObj.SetActive(true);
     }
 
     private void BuildLobbyModal(Transform canvasTr)
@@ -1123,7 +1327,7 @@ public class MultiplayerManager : MonoBehaviour
         hBg.type = Image.Type.Sliced;
         hBg.color = Color.white;
 
-        CreateLabel(header.transform, "Title", "2 KİŞİLİK DÜELLO",
+        lobbyHeaderTitleText = CreateLabel(header.transform, "Title", GameLocalization.T("2 KİŞİLİK DÜELLO", "2P DUEL"),
             new Vector2(0.05f, 0.12f), new Vector2(0.83f, 0.92f), 13f, 22f, TextAlignmentOptions.Center, Color.white, false);
 
         // Sağ Üst Kapat (X) Butonu (Ana menü kırmızı buton stili)
@@ -1138,17 +1342,17 @@ public class MultiplayerManager : MonoBehaviour
         codeBg.type = Image.Type.Sliced;
         codeBg.color = Color.white;
 
-        lobbyRoomCodeBigText = CreateLabel(codeBox.transform, "RoomCodeBig", "ODA KODU: ----",
+        lobbyRoomCodeBigText = CreateLabel(codeBox.transform, "RoomCodeBig", GameLocalization.T("ODA KODU: ----", "ROOM CODE: ----"),
             new Vector2(0.04f, 0.46f), new Vector2(0.96f, 0.92f), 14f, 22f, TextAlignmentOptions.Center, Color.white, false);
 
-        lobbyStatusText = CreateLabel(codeBox.transform, "StatusTxt", "Oda kur, koda katıl veya hızlı rakip ara!",
+        lobbyStatusText = CreateLabel(codeBox.transform, "StatusTxt", GameLocalization.T("Oda kur, koda katıl veya hızlı rakip ara!", "Create a room, join by code, or find a match!"),
             new Vector2(0.04f, 0.10f), new Vector2(0.96f, 0.46f), 9.5f, 13.5f, TextAlignmentOptions.Center, Color.white, false);
 
         // 1. ODA KUR (Yeşil Piksel Buton) & 2. HIZLI EŞLEŞME (Altın Piksel Buton)
-        CreatePixelMenuButton(card.transform, "CreateRoomBtn", "ODA KUR",
+        CreatePixelMenuButton(card.transform, "CreateRoomBtn", GameLocalization.T("ODA KUR", "CREATE ROOM"),
             new Vector2(0.06f, 0.50f), new Vector2(0.485f, 0.62f), btnGreenSprite, OnClickCreateRoom);
 
-        CreatePixelMenuButton(card.transform, "QuickMatchBtn", "RAKİP ARA",
+        CreatePixelMenuButton(card.transform, "QuickMatchBtn", GameLocalization.T("RAKİP ARA", "QUICK MATCH"),
             new Vector2(0.515f, 0.50f), new Vector2(0.94f, 0.62f), btnGoldSprite, OnClickQuickMatch);
 
         // 3. ODAYA KATIL (4 Haneli Kod Girişi + Turkuaz Piksel Katıl Butonu)
@@ -1163,7 +1367,7 @@ public class MultiplayerManager : MonoBehaviour
         SetAnchors(textArea, new Vector2(0.06f, 0.12f), new Vector2(0.94f, 0.88f));
         textArea.AddComponent<RectMask2D>();
 
-        TextMeshProUGUI ph = CreateLabel(textArea.transform, "Placeholder", "KOD GİR",
+        TextMeshProUGUI ph = CreateLabel(textArea.transform, "Placeholder", GameLocalization.T("KOD GİR", "ENTER CODE"),
             Vector2.zero, Vector2.one, 11f, 17f, TextAlignmentOptions.Center, new Color(1f, 1f, 1f, 0.92f), false);
         ph.enableAutoSizing = false;
         ph.fontSize = 16f;
@@ -1182,15 +1386,15 @@ public class MultiplayerManager : MonoBehaviour
         joinCodeInput.contentType = TMP_InputField.ContentType.Alphanumeric;
         inputObj.SetActive(true);
 
-        CreatePixelMenuButton(card.transform, "JoinRoomBtn", "ODAYA KATIL",
+        CreatePixelMenuButton(card.transform, "JoinRoomBtn", GameLocalization.T("ODAYA KATIL", "JOIN ROOM"),
             new Vector2(0.565f, 0.345f), new Vector2(0.94f, 0.468f), btnCyanSprite, OnClickJoinByCode);
 
         // 4. BOT RAKİPLE HEMEN DENE (Turkuaz Piksel Buton)
-        CreatePixelMenuButton(card.transform, "BotDuelBtn", "BOT RAKİPLE OYNA",
+        CreatePixelMenuButton(card.transform, "BotDuelBtn", GameLocalization.T("BOT RAKİPLE OYNA", "PLAY VS BOT"),
             new Vector2(0.06f, 0.195f), new Vector2(0.94f, 0.315f), btnCyanSprite, StartBotPracticeDuel);
 
         // 5. ALT ÇIKIŞ / GERİ DÖN BUTONU (Ana menü kırmızı piksel buton stili)
-        CreatePixelMenuButton(card.transform, "ExitLobbyBtn", "ÇIKIŞ / GERİ",
+        CreatePixelMenuButton(card.transform, "ExitLobbyBtn", GameLocalization.T("ÇIKIŞ / GERİ", "BACK"),
             new Vector2(0.16f, 0.05f), new Vector2(0.84f, 0.165f), btnRedSprite, CloseLobbyModal);
 
         lobbyModalObj.SetActive(false);
@@ -1206,11 +1410,18 @@ public class MultiplayerManager : MonoBehaviour
         if (lobbyModalObj == null) return;
 
         if (playModeSelectorObj != null) playModeSelectorObj.SetActive(false);
+        if (difficultySelectorObj != null) difficultySelectorObj.SetActive(false);
 
         lobbyModalObj.transform.SetAsLastSibling();
         lobbyModalObj.SetActive(true);
-        if (lobbyRoomCodeBigText != null) lobbyRoomCodeBigText.text = "ODA KODU: ----";
-        if (lobbyStatusText != null) lobbyStatusText.text = "Oda kur, kod girerek katıl veya hızlı rakip ara!";
+        if (lobbyHeaderTitleText != null)
+        {
+            lobbyHeaderTitleText.text = GameManager.IsEasyMode
+                ? GameLocalization.T("2 KİŞİLİK • KOLAY", "2P DUEL • EASY")
+                : GameLocalization.T("2 KİŞİLİK • ZOR", "2P DUEL • HARD");
+        }
+        if (lobbyRoomCodeBigText != null) lobbyRoomCodeBigText.text = GameLocalization.T("ODA KODU: ----", "ROOM CODE: ----");
+        if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Oda kur, kod girerek katıl veya hızlı rakip ara!", "Create a room, join by code, or find a match!");
     }
 
     private void CloseLobbyModal()
@@ -1249,7 +1460,7 @@ public class MultiplayerManager : MonoBehaviour
         string code = (joinCodeInput != null && joinCodeInput.text != null) ? joinCodeInput.text.Trim().ToUpperInvariant() : string.Empty;
         if (code.Length < 4)
         {
-            if (lobbyStatusText != null) lobbyStatusText.text = "Lütfen 4 haneli oda kodunu gir!";
+            if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Lütfen 4 haneli oda kodunu gir!", "Please enter the 4-character room code!");
             return;
         }
         if (lobbyWaitCoroutine != null) StopCoroutine(lobbyWaitCoroutine);
@@ -1277,7 +1488,7 @@ public class MultiplayerManager : MonoBehaviour
     // =========================================================================
     private IEnumerator CreateAndWaitRoomRoutine(bool isPublic)
     {
-        if (lobbyStatusText != null) lobbyStatusText.text = "Oda oluşturuluyor...";
+        if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Oda oluşturuluyor...", "Creating room...");
 
         LeaderboardService lb = LeaderboardService.EnsureInstance();
         CreateRoomPayload payload = new CreateRoomPayload
@@ -1293,14 +1504,14 @@ public class MultiplayerManager : MonoBehaviour
             yield return req.SendWebRequest();
             if (req.result != UnityWebRequest.Result.Success)
             {
-                if (lobbyStatusText != null) lobbyStatusText.text = "Supabase SQL henüz çalıştırılmamış! (Bot ile deneyebilirsin)";
+                if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Sunucu hatası! (Bot ile deneyebilirsin)", "Server error! (Try vs Bot)");
                 yield break;
             }
 
             RoomStateResponse resp = JsonUtility.FromJson<RoomStateResponse>(req.downloadHandler.text);
             if (resp == null || !resp.success)
             {
-                if (lobbyStatusText != null) lobbyStatusText.text = resp != null ? resp.message : "Oda açılamadı.";
+                if (lobbyStatusText != null) lobbyStatusText.text = resp != null && !string.IsNullOrEmpty(resp.message) ? resp.message : GameLocalization.T("Oda açılamadı.", "Could not create room.");
                 yield break;
             }
 
@@ -1310,8 +1521,8 @@ public class MultiplayerManager : MonoBehaviour
             IsBotMatch = false;
             EnsureRealtimeSocketConnected(CurrentRoomCode);
 
-            if (lobbyRoomCodeBigText != null) lobbyRoomCodeBigText.text = $"ODA KODU: {CurrentRoomCode}";
-            if (lobbyStatusText != null) lobbyStatusText.text = "Arkadaşının bu kodu girip katılması bekleniyor...";
+            if (lobbyRoomCodeBigText != null) lobbyRoomCodeBigText.text = GameLocalization.T($"ODA KODU: {CurrentRoomCode}", $"ROOM CODE: {CurrentRoomCode}");
+            if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Arkadaşının bu kodu girip katılması bekleniyor...", "Waiting for your friend to join with this code...");
         }
 
         while (!string.IsNullOrEmpty(CurrentRoomCode) && !inActiveDuel)
@@ -1355,7 +1566,7 @@ public class MultiplayerManager : MonoBehaviour
 
     private IEnumerator JoinOrWaitQuickMatchRoutine()
     {
-        if (lobbyStatusText != null) lobbyStatusText.text = "Açık oda aranıyor...";
+        if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Açık oda aranıyor...", "Searching for an open match...");
 
         LeaderboardService lb = LeaderboardService.EnsureInstance();
         JoinRoomPayload payload = new JoinRoomPayload
@@ -1371,7 +1582,7 @@ public class MultiplayerManager : MonoBehaviour
             yield return req.SendWebRequest();
             if (req.result != UnityWebRequest.Result.Success)
             {
-                if (lobbyStatusText != null) lobbyStatusText.text = "Supabase multiplayer SQL henüz çalıştırılmamış!";
+                if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Sunucu bağlantı hatası!", "Server connection error!");
                 yield break;
             }
 
@@ -1392,8 +1603,8 @@ public class MultiplayerManager : MonoBehaviour
                     yield break;
                 }
 
-                if (lobbyRoomCodeBigText != null) lobbyRoomCodeBigText.text = $"ODA KODU: {CurrentRoomCode}";
-                if (lobbyStatusText != null) lobbyStatusText.text = "Rakip bekleniyor... (Arkadaşın bu kodu da girebilir)";
+                if (lobbyRoomCodeBigText != null) lobbyRoomCodeBigText.text = GameLocalization.T($"ODA KODU: {CurrentRoomCode}", $"ROOM CODE: {CurrentRoomCode}");
+                if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Rakip bekleniyor... (Arkadaşın bu kodu da girebilir)", "Waiting for opponent... (Your friend can also use this code)");
             }
         }
 
@@ -1438,7 +1649,7 @@ public class MultiplayerManager : MonoBehaviour
     private IEnumerator JoinSpecificRoomRoutine(string code)
     {
         string normalizedCode = string.IsNullOrEmpty(code) ? string.Empty : code.Trim().ToUpperInvariant();
-        if (lobbyStatusText != null) lobbyStatusText.text = $"'{normalizedCode}' odasına bağlanılıyor...";
+        if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T($"'{normalizedCode}' odasına bağlanılıyor...", $"Joining room '{normalizedCode}'...");
 
         // HTTP RPC ile paralel olarak WebSocket TLS + Phoenix kanal bağlantısını şimdiden başlat (~600ms kazanç!)
         if (!string.IsNullOrEmpty(normalizedCode))
@@ -1461,7 +1672,7 @@ public class MultiplayerManager : MonoBehaviour
             if (req.result != UnityWebRequest.Result.Success)
             {
                 CloseRealtimeSocket();
-                if (lobbyStatusText != null) lobbyStatusText.text = "Bağlantı hatası veya SQL tablosu eksik!";
+                if (lobbyStatusText != null) lobbyStatusText.text = GameLocalization.T("Bağlantı hatası!", "Connection error!");
                 yield break;
             }
 
@@ -1469,7 +1680,7 @@ public class MultiplayerManager : MonoBehaviour
             if (resp == null || !resp.success)
             {
                 CloseRealtimeSocket();
-                if (lobbyStatusText != null) lobbyStatusText.text = (resp != null && !string.IsNullOrEmpty(resp.message)) ? resp.message : "Oda bulunamadı veya dolu!";
+                if (lobbyStatusText != null) lobbyStatusText.text = (resp != null && !string.IsNullOrEmpty(resp.message)) ? resp.message : GameLocalization.T("Oda bulunamadı veya dolu!", "Room not found or full!");
                 yield break;
             }
 
@@ -2032,13 +2243,13 @@ public class MultiplayerManager : MonoBehaviour
         }
 
         // Elenme Rozetleri (0 can kaldığında kalplerin yerinde yanar)
-        duelMyElimBadgeTmp = CreateLabel(duelTopHudObj.transform, "MyElimBadge", "ELENDİ",
+        duelMyElimBadgeTmp = CreateLabel(duelTopHudObj.transform, "MyElimBadge", GameLocalization.T("ELENDİ", "OUT"),
             new Vector2(0.298f, 0.26f), new Vector2(0.425f, 0.56f), 6.5f, 10f,
             TextAlignmentOptions.Right, new Color(1.00f, 0.36f, 0.46f, 1f), true);
         duelMyElimBadgeTmp.fontStyle = FontStyles.Bold;
         duelMyElimBadgeTmp.gameObject.SetActive(false);
 
-        duelOppElimBadgeTmp = CreateLabel(duelTopHudObj.transform, "OppElimBadge", "ELENDİ",
+        duelOppElimBadgeTmp = CreateLabel(duelTopHudObj.transform, "OppElimBadge", GameLocalization.T("ELENDİ", "OUT"),
             new Vector2(0.575f, 0.26f), new Vector2(0.702f, 0.56f), 6.5f, 10f,
             TextAlignmentOptions.Left, new Color(1.00f, 0.36f, 0.46f, 1f), true);
         duelOppElimBadgeTmp.fontStyle = FontStyles.Bold;
@@ -2111,7 +2322,7 @@ public class MultiplayerManager : MonoBehaviour
         sabBg.sprite = pillSprite;
         sabBg.type = Image.Type.Sliced;
         sabBg.color = new Color(0.92f, 0.22f, 0.16f, 0.94f);
-        sabotageBannerText = CreateLabel(sabotageBannerObj.transform, "Txt", "RAKIP ROKET ALDI! OYUN HIZLANDI!",
+        sabotageBannerText = CreateLabel(sabotageBannerObj.transform, "Txt", GameLocalization.T("RAKIP ROKET ALDI! OYUN HIZLANDI!", "OPPONENT GOT ROCKET! SPEED UP!"),
             new Vector2(0.04f, 0.10f), new Vector2(0.96f, 0.90f), 10f, 15f, TextAlignmentOptions.Center, Color.white, true);
         sabotageBannerObj.SetActive(false);
 
@@ -2126,10 +2337,10 @@ public class MultiplayerManager : MonoBehaviour
         specTopBg.type = Image.Type.Sliced;
         specTopBg.color = new Color(0.14f, 0.18f, 0.30f, 0.94f);
 
-        spectatorInfoText = CreateLabel(specTop.transform, "Info", $"ELENDİN! • {OpponentName} CANLI İZLENİYOR",
+        spectatorInfoText = CreateLabel(specTop.transform, "Info", GameLocalization.T($"ELENDİN! • {OpponentName} CANLI İZLENİYOR", $"ELIMINATED! • SPECTATING {OpponentName}"),
             new Vector2(0.05f, 0.12f), new Vector2(0.95f, 0.88f), 10f, 16f, TextAlignmentOptions.Center, new Color(1f, 0.90f, 0.38f, 1f), true);
 
-        CreateStyledActionButton(spectatorOverlayObj.transform, "ExitSpectatorBtn", "MAÇTAN ÇIK (ANA MENÜ)",
+        CreateStyledActionButton(spectatorOverlayObj.transform, "ExitSpectatorBtn", GameLocalization.T("MAÇTAN ÇIK (ANA MENÜ)", "LEAVE MATCH (MAIN MENU)"),
             new Vector2(0.18f, 0.05f), new Vector2(0.82f, 0.14f), new Color(0.90f, 0.26f, 0.22f, 1f), LeaveDuelAndReturnToMenu);
 
         spectatorOverlayObj.SetActive(false);
@@ -2155,18 +2366,18 @@ public class MultiplayerManager : MonoBehaviour
         oppPauseHdrBg.type = Image.Type.Sliced;
         oppPauseHdrBg.color = new Color(0.96f, 0.66f, 0.10f, 1f);
 
-        TextMeshProUGUI oppPauseTitle = CreateLabel(oppPauseHdr.transform, "Title", "OYUN DURAKLATILDI",
+        TextMeshProUGUI oppPauseTitle = CreateLabel(oppPauseHdr.transform, "Title", GameLocalization.T("OYUN DURAKLATILDI", "GAME PAUSED"),
             new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.90f), 12f, 19f, TextAlignmentOptions.Center, Color.white, true);
         oppPauseTitle.fontStyle = FontStyles.Bold;
 
         lastOppPauseShownName = OpponentName;
-        string initOppUpper = string.IsNullOrEmpty(OpponentName) ? "RAKİP" : OpponentName.ToUpperInvariant();
-        opponentPauseInfoText = CreateLabel(oppPauseCard.transform, "Info", $"{initOppUpper} OYUNU DURDURDU!\nDEVAM ETMESİ BEKLENİYOR...",
+        string initOppUpper = string.IsNullOrEmpty(OpponentName) ? GameLocalization.T("RAKİP", "OPPONENT") : OpponentName.ToUpperInvariant();
+        opponentPauseInfoText = CreateLabel(oppPauseCard.transform, "Info", GameLocalization.T($"{initOppUpper} OYUNU DURDURDU!\nDEVAM ETMESİ BEKLENİYOR...", $"{initOppUpper} PAUSED THE GAME!\nWAITING TO RESUME..."),
             new Vector2(0.07f, 0.34f), new Vector2(0.93f, 0.72f), 10f, 16f, TextAlignmentOptions.Center, new Color(0.22f, 0.16f, 0.12f, 1f), false);
         opponentPauseInfoText.textWrappingMode = TextWrappingModes.Normal;
         opponentPauseInfoText.fontStyle = FontStyles.Bold;
 
-        CreateStyledActionButton(oppPauseCard.transform, "ExitPausedMatchBtn", "MAÇTAN ÇIK (ANA MENÜ)",
+        CreateStyledActionButton(oppPauseCard.transform, "ExitPausedMatchBtn", GameLocalization.T("MAÇTAN ÇIK (ANA MENÜ)", "LEAVE MATCH (MAIN MENU)"),
             new Vector2(0.16f, 0.08f), new Vector2(0.84f, 0.28f), new Color(0.90f, 0.26f, 0.22f, 1f), LeaveDuelAndReturnToMenu);
 
         opponentPauseOverlayObj.SetActive(false);
@@ -2192,7 +2403,7 @@ public class MultiplayerManager : MonoBehaviour
         resHBg.type = Image.Type.Sliced;
         resHBg.color = new Color(0.96f, 0.66f, 0.10f, 1f);
 
-        duelResultTitleText = CreateLabel(resHeader.transform, "Title", "DÜELLO BİTTİ!",
+        duelResultTitleText = CreateLabel(resHeader.transform, "Title", GameLocalization.T("DÜELLO BİTTİ!", "DUEL OVER!"),
             new Vector2(0.06f, 0.10f), new Vector2(0.94f, 0.90f), 15f, 24f, TextAlignmentOptions.Center, Color.white, true);
 
         duelResultSummaryText = CreateLabel(resCard.transform, "Summary", "",
@@ -2202,7 +2413,7 @@ public class MultiplayerManager : MonoBehaviour
         duelResultRewardText = CreateLabel(resCard.transform, "Reward", "",
             new Vector2(0.07f, 0.28f), new Vector2(0.93f, 0.40f), 11f, 18f, TextAlignmentOptions.Center, new Color(0.14f, 0.68f, 0.30f, 1f), false);
 
-        CreateStyledActionButton(resCard.transform, "MenuBtn", "ANA MENÜYE DÖN",
+        CreateStyledActionButton(resCard.transform, "MenuBtn", GameLocalization.T("ANA MENÜYE DÖN", "MAIN MENU"),
             new Vector2(0.14f, 0.07f), new Vector2(0.86f, 0.22f), new Color(0.18f, 0.58f, 0.94f, 1f), LeaveDuelAndReturnToMenu);
 
         duelResultModalObj.SetActive(false);
@@ -2860,6 +3071,7 @@ public class MultiplayerManager : MonoBehaviour
         // Bot yalnızca sahnedeki gerçek bir Roket itemini topladığında (CheckBotSharedItemPickups) roketle uçar!
 
         bool botHasSuperFeet = botSuperFeetTimer > 0f;
+        bool botCanPassThrough = GameManager.IsEasyMode || botHasSuperFeet;
         SyncBotSuperFeetPlatformCollisions(platforms);
 
         // Uzay evresindeki düşen meteorları sıfır GC ile algıla (kaçınma ve güvenli platform seçimi için)
@@ -2881,17 +3093,17 @@ public class MultiplayerManager : MonoBehaviour
         if (botUngroundLockTimer <= 0f && rawGroundHit != null)
         {
             Bounds gb = rawGroundHit.bounds;
-            float maxGroundVy = botHasSuperFeet ? 0.15f : 0.22f;
-            float topTolerance = botHasSuperFeet ? 0.08f : 0.14f;
+            float maxGroundVy = botCanPassThrough ? 0.15f : 0.22f;
+            float topTolerance = botCanPassThrough ? 0.08f : 0.14f;
             if (botRb.linearVelocity.y <= maxGroundVy && currentBotMinY >= gb.max.y - topTolerance)
             {
                 standingOnTop = true;
             }
         }
 
-        // Üstteki bir platformun yan/köşe yüzeyiyle temas kontrolü (Kuş Ayağı aktifken alttan geçildiği için köşeye takılmaz):
+        // Üstteki bir platformun yan/köşe yüzeyiyle temas kontrolü (Kolay Mod veya Kuş Ayağı aktifken alttan geçildiği için köşeye takılmaz):
         // YALNIZCA ayaklar platformun üst yüzeyine yetişemediğinde (currentBotMinY < sb.max.y - 0.03f) ve tepe noktasında (vy <= 0.20f) devreye girer!
-        if (!botHasSuperFeet && botUngroundLockTimer <= 0f && !standingOnTop && botRb.linearVelocity.y <= 0.20f && botRb.linearVelocity.y >= -3.8f)
+        if (!botCanPassThrough && botUngroundLockTimer <= 0f && !standingOnTop && botRb.linearVelocity.y <= 0.20f && botRb.linearVelocity.y >= -3.8f)
         {
             Collider2D sideHit = Physics2D.OverlapBox(
                 botCenterPos + new Vector2(0f, -0.04f),
@@ -3100,13 +3312,13 @@ public class MultiplayerManager : MonoBehaviour
                 {
                     Collider2D upperCol = bestUpper.GetComponent<Collider2D>();
                     float upperTopY = upperCol != null ? upperCol.bounds.max.y : (bestUpper.transform.position.y + 0.14f);
-                    bool upperIsSolid = !botHasSuperFeet && (upperCol == null || !upperCol.usedByEffector);
+                    bool upperIsSolid = !botCanPassThrough && (upperCol == null || !upperCol.usedByEffector);
 
                     float nearFutureUpperX = bestUpper.PredictXAfter(0.16f);
                     float landingUpperX = bestUpper.PredictXAfter(estFlightTime);
                     float horizDx = ComputeSmartHorizontalDelta(botPos.x, landingUpperX, fullWrapWidth);
 
-                    PlatformMovement blockingCeil = botHasSuperFeet
+                    PlatformMovement blockingCeil = botCanPassThrough
                         ? null
                         : FindOverheadSolidBlocker(
                             platforms,
@@ -3218,7 +3430,7 @@ public class MultiplayerManager : MonoBehaviour
 
                     float remRiseTime = Mathf.Clamp(botRb.linearVelocity.y / gravityAccel, 0.06f, botHasSuperFeet ? 0.72f : 0.45f);
                     float airTargetTopY = airTarget != null ? GetPlatformTopY(airTarget) : (botPos.y + 1.1f);
-                    PlatformMovement airBlocker = botHasSuperFeet
+                    PlatformMovement airBlocker = botCanPassThrough
                         ? null
                         : FindOverheadSolidBlocker(platforms, null, botPos.x, botPos.y, airTargetTopY, 0.06f);
 
@@ -3228,7 +3440,7 @@ public class MultiplayerManager : MonoBehaviour
                         float platTopY = tCol != null ? tCol.bounds.max.y : (airTarget.transform.position.y + 0.14f);
                         float platBottomY = tCol != null ? tCol.bounds.min.y : (airTarget.transform.position.y - 0.14f);
                         float botTopY = botCollider.bounds.max.y;
-                        bool targetIsSolid = !botHasSuperFeet && (tCol == null || !tCol.usedByEffector);
+                        bool targetIsSolid = !botCanPassThrough && (tCol == null || !tCol.usedByEffector);
 
                         float aimX = airTarget.PredictXAfter(remRiseTime + 0.08f);
 
@@ -4263,7 +4475,9 @@ public class MultiplayerManager : MonoBehaviour
 
         if (spectatorOverlayObj != null && spectatorOverlayObj.activeSelf && spectatorInfoText != null)
         {
-            spectatorInfoText.text = $"ELENDİN! • {OpponentName} İZLENİYOR ({OpponentHealth} CAN • SKOR: {OpponentScore})";
+            spectatorInfoText.text = GameLocalization.T(
+                $"ELENDİN! • {OpponentName} İZLENİYOR ({OpponentHealth} CAN • SKOR: {OpponentScore})",
+                $"ELIMINATED! • SPECTATING {OpponentName} ({OpponentHealth} HP • SCORE: {OpponentScore})");
         }
     }
 
@@ -4303,7 +4517,7 @@ public class MultiplayerManager : MonoBehaviour
         if (iWon) GameAudioManager.PlayWinJingle();
         else GameAudioManager.PlayLoseJingle();
 
-        LeaderboardService.EnsureInstance().SubmitScore(myScore);
+        LeaderboardService.EnsureInstance().SubmitScore(myScore, GameManager.IsEasyMode);
 
         if (duelResultModalObj != null)
         {
@@ -4311,21 +4525,24 @@ public class MultiplayerManager : MonoBehaviour
             duelResultModalObj.SetActive(true);
 
             string myName = LeaderboardService.EnsureInstance().CurrentUsername;
+            string ptsUnit = GameLocalization.T("PUAN", "PTS");
             if (duelResultTitleText != null)
             {
-                duelResultTitleText.text = iWon ? "KAZANDIN!" : "DÜELLO BİTTİ!";
+                duelResultTitleText.text = iWon
+                    ? GameLocalization.T("KAZANDIN!", "YOU WIN!")
+                    : GameLocalization.T("DÜELLO BİTTİ!", "DUEL OVER!");
             }
             if (duelResultSummaryText != null)
             {
                 duelResultSummaryText.text =
-                    $"1. {(iWon ? myName : OpponentName)}  —  {Mathf.Max(myScore, oppScore)} PUAN\n\n" +
-                    $"2. {(iWon ? OpponentName : myName)}  —  {Mathf.Min(myScore, oppScore)} PUAN";
+                    $"1. {(iWon ? myName : OpponentName)}  —  {Mathf.Max(myScore, oppScore)} {ptsUnit}\n\n" +
+                    $"2. {(iWon ? OpponentName : myName)}  —  {Mathf.Min(myScore, oppScore)} {ptsUnit}";
             }
             if (duelResultRewardText != null)
             {
                 duelResultRewardText.text = iWon
-                    ? $"+{DuelWinCoinReward} COIN ZAFER ÖDÜLÜ KAZANDIN!"
-                    : "Bir sonraki düelloda rövanşı al!";
+                    ? GameLocalization.T($"+{DuelWinCoinReward} COIN ZAFER ÖDÜLÜ KAZANDIN!", $"+{DuelWinCoinReward} COIN VICTORY REWARD!")
+                    : GameLocalization.T("Bir sonraki düelloda rövanşı al!", "Get your revenge in the next duel!");
             }
         }
 
