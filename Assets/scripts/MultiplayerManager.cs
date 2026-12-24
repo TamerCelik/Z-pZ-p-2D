@@ -1093,6 +1093,41 @@ public class MultiplayerManager : MonoBehaviour
     }
 
     /// <summary>
+    /// Ana menüde açık olan TEKLİ/ÇİFTLİ veya KOLAY/ZOR seçim çubuklarını kapatır
+    /// (Ayarlar, Kostümler, Profil veya Skor Tablosu açıldığında üstte kalmaması için).
+    /// </summary>
+    public void HideMenuSelectors()
+    {
+        if (playModeSelectorObj != null && playModeSelectorObj.activeSelf)
+        {
+            playModeSelectorObj.SetActive(false);
+        }
+        if (difficultySelectorObj != null && difficultySelectorObj.activeSelf)
+        {
+            difficultySelectorObj.SetActive(false);
+        }
+    }
+
+    private void PlaceSelectorBehindSubPanels(Transform selectorTr)
+    {
+        if (selectorTr == null || selectorTr.parent == null) return;
+
+        Transform parent = selectorTr.parent;
+        int targetIndex = parent.childCount - 1;
+        for (int i = 0; i < parent.childCount; i++)
+        {
+            Transform child = parent.GetChild(i);
+            if (child == null || child == selectorTr) continue;
+            string n = child.name;
+            if (n == "ShopPanel" || n == "AyarlarPaneli" || n == "MultiplayerLobbyModal" || n == "LeaderboardAndProfileUI")
+            {
+                if (i < targetIndex) targetIndex = i;
+            }
+        }
+        selectorTr.SetSiblingIndex(targetIndex);
+    }
+
+    /// <summary>
     /// Ana menüde OYNA butonuna basıldığında hemen üstünde TEKLİ ve ÇİFTLİ seçeneklerini açar/kapatır.
     /// </summary>
     public void TogglePlayModeSelector()
@@ -1121,7 +1156,7 @@ public class MultiplayerManager : MonoBehaviour
         bool nextState = !playModeSelectorObj.activeSelf;
         if (nextState)
         {
-            playModeSelectorObj.transform.SetAsLastSibling();
+            PlaceSelectorBehindSubPanels(playModeSelectorObj.transform);
         }
         playModeSelectorObj.SetActive(nextState);
     }
@@ -1197,7 +1232,7 @@ public class MultiplayerManager : MonoBehaviour
         }
         if (difficultySelectorObj == null) return;
 
-        difficultySelectorObj.transform.SetAsLastSibling();
+        PlaceSelectorBehindSubPanels(difficultySelectorObj.transform);
         difficultySelectorObj.SetActive(true);
     }
 
