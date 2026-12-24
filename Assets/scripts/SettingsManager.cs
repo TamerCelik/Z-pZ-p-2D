@@ -93,11 +93,29 @@ public class SettingsManager : MonoBehaviour
         }
     }
 
+    private void OnEnable()
+    {
+        GameLocalization.OnLanguageChanged += RefreshLocalizedTexts;
+    }
+
+    private void OnDisable()
+    {
+        GameLocalization.OnLanguageChanged -= RefreshLocalizedTexts;
+    }
+
+    private void RefreshLocalizedTexts()
+    {
+        GuncelleKontrolText(KawaiiControlSelectorUI.GetNormalizedControlMode());
+        GuncelleTusYeriText(PlayerPrefs.GetInt("ButtonLayout", 0));
+    }
+
     private void GuncelleKontrolText(int mode)
     {
         if (kontrolButonText != null)
         {
-            kontrolButonText.text = (mode == KawaiiControlSelectorUI.ModeJoystick) ? "JOYSTİCK" : "YÖN TUŞLARI";
+            kontrolButonText.text = (mode == KawaiiControlSelectorUI.ModeJoystick)
+                ? GameLocalization.T("JOYSTİCK", "JOYSTICK")
+                : GameLocalization.T("YÖN TUŞLARI", "BUTTONS");
         }
     }
 
@@ -114,7 +132,9 @@ public class SettingsManager : MonoBehaviour
     {
         if (tusYeriButonText != null)
         {
-            tusYeriButonText.text = (layout == 1) ? "YON TUSLARI: SAG" : "YON TUSLARI: SOL";
+            tusYeriButonText.text = (layout == 1)
+                ? GameLocalization.T("YON TUSLARI: SAG", "BUTTONS: RIGHT")
+                : GameLocalization.T("YON TUSLARI: SOL", "BUTTONS: LEFT");
         }
     }
 }
