@@ -9,6 +9,7 @@ public class SpaceMeteorSpawner : MonoBehaviour
 {
     [Header("Uzay Meteor Ayarları")]
     public float spaceStartScore = 1150f;
+    public float easyDoubleMeteorScore = 2000f;
     public float warningDuration = 0.85f;
     public float minSpawnInterval = 2.2f;
     public float maxSpawnInterval = 4.6f;
@@ -52,8 +53,11 @@ public class SpaceMeteorSpawner : MonoBehaviour
         GameManager gm = GameManager.Instance;
         if (gm == null || Time.timeScale <= 0f) return;
 
-        float effectiveScore = skyCycle != null ? skyCycle.GetCurrentMappedScore() : GameManager.currentScore;
-        if (effectiveScore < spaceStartScore)
+        float rawScore = GameManager.currentScore;
+        float effectiveScore = skyCycle != null ? skyCycle.GetCurrentMappedScore() : rawScore;
+        bool easyDoubleActive = GameManager.IsEasyMode && rawScore >= easyDoubleMeteorScore;
+
+        if (!easyDoubleActive && effectiveScore < spaceStartScore)
         {
             nextMeteorTimer = Mathf.Min(nextMeteorTimer, 2.0f);
             return;
@@ -62,41 +66,100 @@ public class SpaceMeteorSpawner : MonoBehaviour
         nextMeteorTimer -= Time.deltaTime;
         if (nextMeteorTimer <= 0f)
         {
-            StartCoroutine(SpawnMeteorWithWarning(effectiveScore));
+            float scoreForSpeed = easyDoubleActive ? Mathf.Max(effectiveScore, spaceStartScore + 600f) : effectiveScore;
+            if (easyDoubleActive)
+            {
+                // Kolay Mod 2000+ skor: Her dalgada 2 farklı yatay konumdan meteor düşür!
+                GetMeteorBounds(out float safeX, out bool isDuel);
+                float x1 = PickMeteorSpawnX(safeX, isDuel, null);
+                float x2 = PickMeteorSpawnX(safeX, isDuel, x1);
+                float secondDelay = NextMeteorRange(0.08f, 0.22f);
+
+                StartCoroutine(SpawnMeteorWithWarning(scoreForSpeed, x1, 0f));
+                StartCoroutine(SpawnMeteorWithWarning(scoreForSpeed, x2, secondDelay));
+            }
+            else
+            {
+                GetMeteorBounds(out float safeX, out bool isDuel);
+                float x1 = PickMeteorSpawnX(safeX, isDuel, null);
+                StartCoroutine(SpawnMeteorWithWarning(scoreForSpeed, x1, 0f));
+            }
 
             // Derin uzaya indikçe meteor aralığı hafifçe sıklaşır ama adil kalır
-            float difficulty = Mathf.Clamp01((effectiveScore - spaceStartScore) / 1000f);
+            float difficulty = Mathf.Clamp01((scoreForSpeed - spaceStartScore) / 1000f);
             float minInt = Mathf.Lerp(3.2f, minSpawnInterval, difficulty);
             float maxInt = Mathf.Lerp(5.0f, maxSpawnInterval, difficulty);
             nextMeteorTimer = NextMeteorRange(minInt, maxInt);
         }
     }
 
-    private IEnumerator SpawnMeteorWithWarning(float effectiveScore)
+    private void GetMeteorBounds(out float safeX, out bool isDuel)
     {
         Camera cam = Camera.main;
         float halfH = cam != null ? cam.orthographicSize : 5f;
         float halfW = cam != null ? halfH * cam.aspect : 2.8f;
-        bool isDuel = MultiplayerManager.IsDuelActive && duelMeteorRng != null;
-        float safeX = isDuel ? 1.78f : Mathf.Max(1.1f, halfW - 0.28f);
+        isDuel = MultiplayerManager.IsDuelActive && duelMeteorRng != null;
+        safeX = isDuel ? 1.78f : Mathf.Max(1.1f, halfW - 0.28f);
+    }
 
-        // Düello modunda iki cihazda birebir aynı X koordinatında doğması için yerel oyuncuya nişan alma yerine ortak tohum kullanılır
-        float spawnX;
-        float roll = NextMeteorValue();
-        if (roll < 0.45f)
+    private float PickMeteorSpawnX(float safeX, bool isDuel, float? avoidX)
+    {
+        float minSeparation = Mathf.Min(1.05f, safeX * 0.72f);
+
+        for (int attempt = 0; attempt < 12; attempt++)
         {
-            float side = NextMeteorValue() < 0.5f ? -1f : 1f;
-            spawnX = side * NextMeteorRange(safeX * 0.60f, safeX);
+            float candidateX;
+            if (avoidX.HasValue && attempt >= 4)
+            {
+                // İlk meteorun ters yarısından kesin farklı bir konum seç
+                float otherSide = avoidX.Value >= 0f ? -1f : 1f;
+                candidateX = otherSide * NextMeteorRange(safeX * 0.22f, safeX);
+            }
+            else
+            {
+                float roll = NextMeteorValue();
+                if (roll < 0.45f)
+                {
+                    float side = NextMeteorValue() < 0.5f ? -1f : 1f;
+                    candidateX = side * NextMeteorRange(safeX * 0.60f, safeX);
+                }
+                else if (!isDuel && !avoidX.HasValue && roll < 0.75f && GameManager.Instance != null && GameManager.Instance.player != null)
+                {
+                    float px = GameManager.Instance.player.transform.position.x;
+                    candidateX = Mathf.Clamp(px + Random.Range(-0.65f, 0.65f), -safeX, safeX);
+                }
+                else
+                {
+                    candidateX = NextMeteorRange(-safeX, safeX);
+                }
+            }
+
+            if (!avoidX.HasValue || Mathf.Abs(candidateX - avoidX.Value) >= minSeparation)
+            {
+                return candidateX;
+            }
         }
-        else if (!isDuel && roll < 0.75f && GameManager.Instance != null && GameManager.Instance.player != null)
+
+        // Son güvence: kesinlikle ilk meteorun zıt tarafında doğ
+        float fallbackSide = (avoidX.HasValue && avoidX.Value >= 0f) ? -1f : 1f;
+        return fallbackSide * Mathf.Clamp(safeX * 0.72f, 0.8f, safeX);
+    }
+
+    private IEnumerator SpawnMeteorWithWarning(float effectiveScore, float spawnX, float startDelay)
+    {
+        if (startDelay > 0f)
         {
-            float px = GameManager.Instance.player.transform.position.x;
-            spawnX = Mathf.Clamp(px + Random.Range(-0.65f, 0.65f), -safeX, safeX);
+            float wait = 0f;
+            while (wait < startDelay)
+            {
+                if (Time.timeScale > 0f) wait += Time.deltaTime;
+                yield return null;
+            }
         }
-        else
-        {
-            spawnX = NextMeteorRange(-safeX, safeX);
-        }
+
+        Camera cam = Camera.main;
+        float halfH = cam != null ? cam.orthographicSize : 5f;
+        GetMeteorBounds(out float safeX, out _);
 
         // 1. Üst kenarda yanıp sönen tehlike uyarısı (!)
         GameObject warnObj = new GameObject("MeteorWarning");
