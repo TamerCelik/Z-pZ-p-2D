@@ -43,6 +43,11 @@ public class SettingsManager : MonoBehaviour
 
     public void PaneliAc()
     {
+        if (MultiplayerManager.Instance != null)
+        {
+            MultiplayerManager.Instance.HideMenuSelectors();
+        }
+
         if (ayarlarPaneli != null)
         {
             if (kawaiiControlSelector == null)

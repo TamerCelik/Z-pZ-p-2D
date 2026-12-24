@@ -145,6 +145,11 @@ public class ShopMenuUI : MonoBehaviour
 
     public void OpenShop()
     {
+        if (MultiplayerManager.Instance != null)
+        {
+            MultiplayerManager.Instance.HideMenuSelectors();
+        }
+
         RefreshUI();
         SetStatusMessage(GameLocalization.T("KOSTUMUNU SEC", "CHOOSE YOUR SKIN"), new Color(0.35f, 0.24f, 0.30f, 1f));
         if (shopPanel != null)

@@ -39,6 +39,12 @@ public class GameManager : MonoBehaviour
     private Image pauseCardBgImage;
     private Sprite pauseCardTrSprite;
     private static Sprite cachedPauseCardEnSprite;
+    private Image gameOverRestartBtnImage;
+    private Sprite gameOverRestartBtnTrSprite;
+    private static Sprite cachedGameOverRestartEnSprite;
+    private Image gameOverMenuBtnImage;
+    private Sprite gameOverMenuBtnTrSprite;
+    private static Sprite cachedGameOverMenuEnSprite;
 
     [Header("Ses Efektleri")]
     [Tooltip("Can alındığında çalan ses efekti")]
@@ -74,6 +80,8 @@ public class GameManager : MonoBehaviour
     private Image continueButtonImage;
     private TextMeshProUGUI continueButtonText;
     private Sprite continueButtonSprite;
+    private static Sprite cachedContinueTrSprite;
+    private static Sprite cachedContinueEnSprite;
     private readonly System.Collections.Generic.List<GameObject> hiddenMobileButtons = new System.Collections.Generic.List<GameObject>();
 
     [Header("Güçlendirmeler (Kalkan, Roket & Kuş Ayağı)")]
@@ -139,6 +147,73 @@ public class GameManager : MonoBehaviour
         GuncelleTusYeriText(PlayerPrefs.GetInt("ButtonLayout", 0));
         RefreshContinueButtonUI();
         RefreshPauseCardLanguage();
+        RefreshGameOverButtonsLanguage();
+    }
+
+    private void RefreshGameOverButtonsLanguage()
+    {
+        if (gameOverPanel == null) return;
+
+        if (gameOverRestartBtnImage == null)
+        {
+            Transform tr = gameOverPanel.transform.Find("RestartButton");
+            if (tr != null) gameOverRestartBtnImage = tr.GetComponent<Image>();
+            if (gameOverRestartBtnImage == null)
+            {
+                foreach (Image img in gameOverPanel.GetComponentsInChildren<Image>(true))
+                {
+                    if (img != null && img.sprite != null && img.sprite.name == "gameover_btn_restart")
+                    {
+                        gameOverRestartBtnImage = img;
+                        break;
+                    }
+                }
+            }
+            if (gameOverRestartBtnImage != null) gameOverRestartBtnTrSprite = gameOverRestartBtnImage.sprite;
+        }
+
+        if (gameOverMenuBtnImage == null)
+        {
+            Transform tr = gameOverPanel.transform.Find("MenuButton");
+            if (tr != null) gameOverMenuBtnImage = tr.GetComponent<Image>();
+            if (gameOverMenuBtnImage == null)
+            {
+                foreach (Image img in gameOverPanel.GetComponentsInChildren<Image>(true))
+                {
+                    if (img != null && img.sprite != null && img.sprite.name == "gameover_btn_menu")
+                    {
+                        gameOverMenuBtnImage = img;
+                        break;
+                    }
+                }
+            }
+            if (gameOverMenuBtnImage != null) gameOverMenuBtnTrSprite = gameOverMenuBtnImage.sprite;
+        }
+
+        if (cachedGameOverRestartEnSprite == null)
+        {
+            cachedGameOverRestartEnSprite = Resources.Load<Sprite>("UI/gameover_btn_restart_en");
+        }
+        if (cachedGameOverMenuEnSprite == null)
+        {
+            cachedGameOverMenuEnSprite = Resources.Load<Sprite>("UI/gameover_btn_menu_en");
+        }
+
+        if (gameOverRestartBtnImage != null)
+        {
+            Sprite targetRestart = (GameLocalization.IsEnglish && cachedGameOverRestartEnSprite != null)
+                ? cachedGameOverRestartEnSprite
+                : gameOverRestartBtnTrSprite;
+            if (targetRestart != null) gameOverRestartBtnImage.sprite = targetRestart;
+        }
+
+        if (gameOverMenuBtnImage != null)
+        {
+            Sprite targetMenu = (GameLocalization.IsEnglish && cachedGameOverMenuEnSprite != null)
+                ? cachedGameOverMenuEnSprite
+                : gameOverMenuBtnTrSprite;
+            if (targetMenu != null) gameOverMenuBtnImage.sprite = targetMenu;
+        }
     }
 
     private void RefreshPauseCardLanguage()
@@ -921,6 +996,7 @@ public class GameManager : MonoBehaviour
 
         EnsureContinueButtonUI();
         RefreshContinueButtonUI();
+        RefreshGameOverButtonsLanguage();
 
         // Skoru seçili zorluk moduna göre Supabase global skor tablosuna gönder ve Game Over kupa butonunu hazırla
         LeaderboardService.EnsureInstance().SubmitScore(currentScoreInt, IsEasyMode);
@@ -1005,6 +1081,34 @@ public class GameManager : MonoBehaviour
         int coins = CharacterShopData.GetCoins();
         bool canAfford = coins >= continueCost;
         continueButton.interactable = canAfford;
+
+        if (cachedContinueTrSprite == null)
+        {
+            cachedContinueTrSprite = Resources.Load<Sprite>("UI/gameover_btn_continue_tr");
+        }
+        if (cachedContinueEnSprite == null)
+        {
+            cachedContinueEnSprite = Resources.Load<Sprite>("UI/gameover_btn_continue_en");
+        }
+
+        Sprite bakedSprite = (continueCost == 50)
+            ? (GameLocalization.IsEnglish ? cachedContinueEnSprite : cachedContinueTrSprite)
+            : null;
+
+        if (bakedSprite != null)
+        {
+            continueButtonImage.sprite = bakedSprite;
+            continueButtonImage.type = Image.Type.Simple;
+            continueButtonImage.color = canAfford ? Color.white : new Color(0.62f, 0.62f, 0.66f, 0.92f);
+            continueButtonText.gameObject.SetActive(false);
+            return;
+        }
+
+        continueButtonText.gameObject.SetActive(true);
+        if (continueButtonSprite != null)
+        {
+            continueButtonImage.sprite = continueButtonSprite;
+        }
 
         if (canAfford)
         {
