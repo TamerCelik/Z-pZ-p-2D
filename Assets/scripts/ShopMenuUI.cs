@@ -150,6 +150,12 @@ public class ShopMenuUI : MonoBehaviour
             MultiplayerManager.Instance.HideMenuSelectors();
         }
 
+        LeaderboardService lb = LeaderboardService.EnsureInstance();
+        if (lb != null)
+        {
+            lb.SyncPlayerScore(lb.BestScore, null);
+        }
+
         RefreshUI();
         SetStatusMessage(GameLocalization.T("KOSTUMUNU SEC", "CHOOSE YOUR SKIN"), new Color(0.35f, 0.24f, 0.30f, 1f));
         if (shopPanel != null)
