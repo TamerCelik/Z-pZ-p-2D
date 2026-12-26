@@ -79,6 +79,15 @@ public static class CharacterShopData
         OnShopStateChanged?.Invoke();
     }
 
+    public static void SetCoins(int amount)
+    {
+        int clamped = Mathf.Max(0, amount);
+        if (GetCoins() == clamped) return;
+        PlayerPrefs.SetInt(TotalCoinsKey, clamped);
+        PlayerPrefs.Save();
+        OnShopStateChanged?.Invoke();
+    }
+
     public static bool TrySpendCoins(int amount, out int remainingCoins)
     {
         int current = GetCoins();

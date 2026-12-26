@@ -25,6 +25,8 @@ public class LeaderboardService : MonoBehaviour
     private const string EasyRankKey = "LB_Rank_Easy_v1";
     private const string HardRankKey = "LB_Rank_Hard_v1";
     private const string TotalPlayersKey = "LB_TotalPlayers_v1";
+    private const string LastSyncedCoinsKey = "LB_LastSyncedCoins_v1";
+    private const string HasAccountOnServerKey = "LB_HasAccountOnServer_v1";
 
     [Serializable]
     private class SyncRequestPayload
@@ -46,6 +48,19 @@ public class LeaderboardService : MonoBehaviour
     }
 
     [Serializable]
+    private class V3SyncRequestPayload
+    {
+        public string p_device_secret;
+        public string p_default_username;
+        public int p_easy_score;
+        public int p_hard_score;
+        public string p_character_id;
+        public int p_local_coins;
+        public int p_last_synced_coins;
+        public bool p_had_account;
+    }
+
+    [Serializable]
     public class SyncPlayerResponse
     {
         public string username;
@@ -54,6 +69,8 @@ public class LeaderboardService : MonoBehaviour
         public int easy_best_score;
         public int hard_best_score;
         public string character_id;
+        public int coins;
+        public bool was_reset;
         public int rank;
         public int easy_rank;
         public int hard_rank;
@@ -143,6 +160,9 @@ public class LeaderboardService : MonoBehaviour
     public DualLeaderboardResponse CachedDualLeaderboard { get; private set; }
 
     private string deviceSecret;
+    private bool suppressShopSyncCallback;
+    private bool pendingResync;
+    private float lastFocusSyncTime = -10f;
 
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     private static void AutoBootstrap()
@@ -197,7 +217,17 @@ public class LeaderboardService : MonoBehaviour
 
     private void HandleShopStateChanged()
     {
+        if (suppressShopSyncCallback) return;
         SyncPlayerScore(BestScore, null);
+    }
+
+    private void OnApplicationFocus(bool hasFocus)
+    {
+        if (hasFocus && (Time.unscaledTime - lastFocusSyncTime) > 2f)
+        {
+            lastFocusSyncTime = Time.unscaledTime;
+            SyncPlayerScore(BestScore, null);
+        }
     }
 
     private void LoadLocalIdentity()
@@ -294,6 +324,13 @@ public class LeaderboardService : MonoBehaviour
             if (GameManager.IsEasyMode) easy = Mathf.Max(easy, score);
             else hard = Mathf.Max(hard, score);
         }
+
+        if (IsSyncing && onComplete == null)
+        {
+            pendingResync = true;
+            return;
+        }
+
         StartCoroutine(SyncPlayerRoutine(easy, hard, onComplete));
     }
 
@@ -332,11 +369,47 @@ public class LeaderboardService : MonoBehaviour
     {
         IsSyncing = true;
 
-        // 1) Yeni ikili (Kolay + Zor) RPC'yi dene
+        bool hadAccount = PlayerPrefs.GetInt(HasAccountOnServerKey, 0) == 1;
+        int localCoins = CharacterShopData.GetCoins();
+        int lastSyncedCoins = PlayerPrefs.GetInt(LastSyncedCoinsKey, -1);
+        // Eğer kullanıcı sunucudan silindiyse eski adını tekrar göndermeyip yeni rastgele isim öner
+        string defaultNameCandidate = hadAccount ? GenerateRandomGameUsername() : CurrentUsername;
+
+        // 1) En yeni v3 RPC: İkili skor + Delta-güvenli Coin eşitleme + Silinen kullanıcı sıfırlama
+        V3SyncRequestPayload v3Payload = new V3SyncRequestPayload
+        {
+            p_device_secret = deviceSecret,
+            p_default_username = defaultNameCandidate,
+            p_easy_score = Mathf.Max(0, easyScore),
+            p_hard_score = Mathf.Max(0, hardScore),
+            p_character_id = CharacterShopData.GetSelectedCharacterId(),
+            p_local_coins = localCoins,
+            p_last_synced_coins = lastSyncedCoins,
+            p_had_account = hadAccount
+        };
+
+        using (UnityWebRequest reqV3 = CreateRpcRequest("rpc_sync_player_v3", JsonUtility.ToJson(v3Payload)))
+        {
+            yield return reqV3.SendWebRequest();
+            if (reqV3.result == UnityWebRequest.Result.Success)
+            {
+                IsSyncing = false;
+                SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(reqV3.downloadHandler.text);
+                if (resp != null && !string.IsNullOrEmpty(resp.username))
+                {
+                    ApplySyncResponse(resp, isDual: true, isV3: true);
+                    onComplete?.Invoke(resp);
+                    TriggerPendingResyncIfNeeded();
+                    yield break;
+                }
+            }
+        }
+
+        // 2) Eski ikili (Kolay + Zor) RPC yedeği
         DualSyncRequestPayload dualPayload = new DualSyncRequestPayload
         {
             p_device_secret = deviceSecret,
-            p_default_username = CurrentUsername,
+            p_default_username = defaultNameCandidate,
             p_easy_score = Mathf.Max(0, easyScore),
             p_hard_score = Mathf.Max(0, hardScore),
             p_character_id = CharacterShopData.GetSelectedCharacterId()
@@ -351,18 +424,18 @@ public class LeaderboardService : MonoBehaviour
                 SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(reqV2.downloadHandler.text);
                 if (resp != null && !string.IsNullOrEmpty(resp.username))
                 {
-                    ApplySyncResponse(resp, isDual: true);
+                    ApplySyncResponse(resp, isDual: true, isV3: false);
                     onComplete?.Invoke(resp);
                     yield break;
                 }
             }
         }
 
-        // 2) Eski tekli RPC yedeği (v2 SQL henüz çalıştırılmadıysa sorunsuz çalışmaya devam etsin)
+        // 3) Eski tekli RPC yedeği
         SyncRequestPayload payload = new SyncRequestPayload
         {
             p_device_secret = deviceSecret,
-            p_default_username = CurrentUsername,
+            p_default_username = defaultNameCandidate,
             p_score = Mathf.Max(0, Mathf.Max(easyScore, hardScore)),
             p_character_id = CharacterShopData.GetSelectedCharacterId()
         };
@@ -377,21 +450,39 @@ public class LeaderboardService : MonoBehaviour
                 SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(req.downloadHandler.text);
                 if (resp != null && !string.IsNullOrEmpty(resp.username))
                 {
-                    ApplySyncResponse(resp, isDual: false);
+                    ApplySyncResponse(resp, isDual: false, isV3: false);
                     onComplete?.Invoke(resp);
                     yield break;
                 }
             }
             onComplete?.Invoke(null);
+            TriggerPendingResyncIfNeeded();
         }
     }
 
-    private void ApplySyncResponse(SyncPlayerResponse resp, bool isDual)
+    private void TriggerPendingResyncIfNeeded()
+    {
+        if (!pendingResync || IsSyncing) return;
+        pendingResync = false;
+        StartCoroutine(SyncPlayerRoutine(EasyBestScore, HardBestScore, null));
+    }
+
+    private void ApplySyncResponse(SyncPlayerResponse resp, bool isDual, bool isV3)
     {
         CurrentUsername = resp.username;
         IsGuest = resp.is_guest;
 
-        if (isDual)
+        if (isV3 && resp.was_reset)
+        {
+            // Yönetici bu kullanıcıyı veritabanından sildi: yeni rastgele isim, 0 skor ve 0 coin ile tertemiz başlat!
+            EasyBestScore = Mathf.Max(0, resp.easy_best_score);
+            HardBestScore = Mathf.Max(0, resp.hard_best_score);
+            BestScore = Mathf.Max(EasyBestScore, HardBestScore);
+            EasyRank = resp.easy_rank;
+            HardRank = resp.hard_rank;
+            CurrentRank = HardRank > 0 ? HardRank : EasyRank;
+        }
+        else if (isDual)
         {
             EasyBestScore = Mathf.Max(EasyBestScore, resp.easy_best_score);
             HardBestScore = Mathf.Max(HardBestScore, resp.hard_best_score);
@@ -419,7 +510,31 @@ public class LeaderboardService : MonoBehaviour
         PlayerPrefs.SetInt(HardRankKey, HardRank);
         PlayerPrefs.SetInt(RankKey, CurrentRank);
         PlayerPrefs.SetInt(TotalPlayersKey, TotalPlayers);
-        PlayerPrefs.Save();
+        PlayerPrefs.SetInt(HasAccountOnServerKey, 1);
+
+        if (isV3)
+        {
+            int serverCoins = Mathf.Max(0, resp.coins);
+            PlayerPrefs.SetInt(LastSyncedCoinsKey, serverCoins);
+            PlayerPrefs.Save();
+
+            if (CharacterShopData.GetCoins() != serverCoins)
+            {
+                suppressShopSyncCallback = true;
+                try
+                {
+                    CharacterShopData.SetCoins(serverCoins);
+                }
+                finally
+                {
+                    suppressShopSyncCallback = false;
+                }
+            }
+        }
+        else
+        {
+            PlayerPrefs.Save();
+        }
 
         OnProfileUpdated?.Invoke();
     }
