@@ -345,6 +345,7 @@ public class GameManager : MonoBehaviour
             }
 
             currentScore = score;
+            DailyQuestManager.ReportMax(DailyQuestType.ReachScore, (int)score);
             if (scoreText != null) scoreText.text = GameLocalization.T("SKOR: ", "SCORE: ") + (int)score;
 
             if (hasShield)
@@ -597,6 +598,7 @@ public class GameManager : MonoBehaviour
     {
         isRocketBoosting = true;
         rocketTimer = Mathf.Max(rocketTimer, rocketBoostDuration);
+        DailyQuestManager.Report(DailyQuestType.RocketBoost, 1);
 
         if (MultiplayerManager.IsDuelActive && MultiplayerManager.Instance != null)
         {

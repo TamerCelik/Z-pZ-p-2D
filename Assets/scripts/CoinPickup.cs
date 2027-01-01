@@ -200,6 +200,7 @@ public class CoinPickup : MonoBehaviour
         }
 
         CharacterShopData.AddCoins(coinValue);
+        DailyQuestManager.Report(DailyQuestType.CollectFruit, 1);
 
         AudioClip sfx = config != null ? config.coinCollectSound : null;
         if (GameManager.Instance != null)

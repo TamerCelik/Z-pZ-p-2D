@@ -1119,7 +1119,7 @@ public class MultiplayerManager : MonoBehaviour
             Transform child = parent.GetChild(i);
             if (child == null || child == selectorTr) continue;
             string n = child.name;
-            if (n == "ShopPanel" || n == "AyarlarPaneli" || n == "MultiplayerLobbyModal" || n == "LeaderboardAndProfileUI")
+            if (n == "ShopPanel" || n == "AyarlarPaneli" || n == "MultiplayerLobbyModal" || n == "LeaderboardAndProfileUI" || n == "DailyQuestsUI")
             {
                 if (i < targetIndex) targetIndex = i;
             }
@@ -4546,6 +4546,7 @@ public class MultiplayerManager : MonoBehaviour
         if (iWon && !rewardGranted)
         {
             rewardGranted = true;
+            DailyQuestManager.Report(DailyQuestType.DuelWin, 1);
             CharacterShopData.AddCoins(DuelWinCoinReward);
             if (GameManager.Instance != null) GameManager.Instance.UpdateCoinUI();
         }
