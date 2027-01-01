@@ -248,10 +248,9 @@ public class LeaderboardService : MonoBehaviour
         }
 
         IsGuest = PlayerPrefs.GetInt(IsGuestKey, 1) == 1;
-        int legacyBest = PlayerPrefs.GetInt(BestScoreKey, 0);
-        EasyBestScore = PlayerPrefs.GetInt(EasyBestScoreKey, 0);
-        HardBestScore = PlayerPrefs.GetInt(HardBestScoreKey, legacyBest);
-        BestScore = Mathf.Max(legacyBest, Mathf.Max(EasyBestScore, HardBestScore));
+        EasyBestScore = Mathf.Max(0, PlayerPrefs.GetInt(EasyBestScoreKey, 0));
+        HardBestScore = Mathf.Max(0, PlayerPrefs.GetInt(HardBestScoreKey, 0));
+        BestScore = Mathf.Max(EasyBestScore, HardBestScore);
 
         CurrentRank = PlayerPrefs.GetInt(RankKey, 0);
         EasyRank = PlayerPrefs.GetInt(EasyRankKey, 0);
@@ -317,13 +316,10 @@ public class LeaderboardService : MonoBehaviour
 
     public void SyncPlayerScore(int score, Action<SyncPlayerResponse> onComplete)
     {
+        // Kolay ve Zor mod skorları her zaman kendi anahtarlarından bağımsız okunur;
+        // genel BestScore asla yanlışlıkla diğer moda yazılmaz!
         int easy = Mathf.Max(EasyBestScore, PlayerPrefs.GetInt(EasyBestScoreKey, 0));
         int hard = Mathf.Max(HardBestScore, PlayerPrefs.GetInt(HardBestScoreKey, 0));
-        if (score > Mathf.Max(easy, hard))
-        {
-            if (GameManager.IsEasyMode) easy = Mathf.Max(easy, score);
-            else hard = Mathf.Max(hard, score);
-        }
 
         if (IsSyncing && onComplete == null)
         {
@@ -405,7 +401,7 @@ public class LeaderboardService : MonoBehaviour
             }
         }
 
-        // 2) Eski ikili (Kolay + Zor) RPC yedeği
+        // 2) İkili (Kolay + Zor) RPC yedeği (v3 geçici olarak ulaşamazsa; eski tekli RPC'ye asla düşme ki Kolay skor Zor'a sızmasın!)
         DualSyncRequestPayload dualPayload = new DualSyncRequestPayload
         {
             p_device_secret = deviceSecret,
@@ -418,40 +414,16 @@ public class LeaderboardService : MonoBehaviour
         using (UnityWebRequest reqV2 = CreateRpcRequest("rpc_sync_player_v2", JsonUtility.ToJson(dualPayload)))
         {
             yield return reqV2.SendWebRequest();
+            IsSyncing = false;
+
             if (reqV2.result == UnityWebRequest.Result.Success)
             {
-                IsSyncing = false;
                 SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(reqV2.downloadHandler.text);
                 if (resp != null && !string.IsNullOrEmpty(resp.username))
                 {
                     ApplySyncResponse(resp, isDual: true, isV3: false);
                     onComplete?.Invoke(resp);
-                    yield break;
-                }
-            }
-        }
-
-        // 3) Eski tekli RPC yedeği
-        SyncRequestPayload payload = new SyncRequestPayload
-        {
-            p_device_secret = deviceSecret,
-            p_default_username = defaultNameCandidate,
-            p_score = Mathf.Max(0, Mathf.Max(easyScore, hardScore)),
-            p_character_id = CharacterShopData.GetSelectedCharacterId()
-        };
-
-        using (UnityWebRequest req = CreateRpcRequest("rpc_sync_player", JsonUtility.ToJson(payload)))
-        {
-            yield return req.SendWebRequest();
-            IsSyncing = false;
-
-            if (req.result == UnityWebRequest.Result.Success)
-            {
-                SyncPlayerResponse resp = JsonUtility.FromJson<SyncPlayerResponse>(req.downloadHandler.text);
-                if (resp != null && !string.IsNullOrEmpty(resp.username))
-                {
-                    ApplySyncResponse(resp, isDual: false, isV3: false);
-                    onComplete?.Invoke(resp);
+                    TriggerPendingResyncIfNeeded();
                     yield break;
                 }
             }
@@ -658,58 +630,8 @@ public class LeaderboardService : MonoBehaviour
             }
         }
 
-        // 2) Yedek: Eski tekli liderlik RPC'si (v2 SQL henüz kurulmadıysa Zor sütununa aktar)
-        using (UnityWebRequest req = CreateRpcRequest("rpc_get_leaderboard", json))
-        {
-            yield return req.SendWebRequest();
-
-            if (req.result != UnityWebRequest.Result.Success)
-            {
-                onComplete?.Invoke(false, null);
-                yield break;
-            }
-
-            LeaderboardResponse legacy = JsonUtility.FromJson<LeaderboardResponse>(req.downloadHandler.text);
-            if (legacy != null)
-            {
-                if (legacy.entries == null) legacy.entries = Array.Empty<LeaderboardEntry>();
-                if (legacy.me != null && !string.IsNullOrEmpty(legacy.me.username))
-                {
-                    CurrentUsername = legacy.me.username;
-                    IsGuest = legacy.me.is_guest;
-                    CurrentRank = legacy.me.rank;
-                    HardRank = legacy.me.rank;
-                    HardBestScore = Mathf.Max(HardBestScore, legacy.me.best_score);
-                    BestScore = Mathf.Max(BestScore, HardBestScore);
-
-                    PlayerPrefs.SetString(UsernameKey, CurrentUsername);
-                    PlayerPrefs.SetInt(IsGuestKey, IsGuest ? 1 : 0);
-                    PlayerPrefs.SetInt(RankKey, CurrentRank);
-                    PlayerPrefs.SetInt(HardRankKey, HardRank);
-                    PlayerPrefs.SetInt(HardBestScoreKey, HardBestScore);
-                    PlayerPrefs.SetInt(BestScoreKey, BestScore);
-                    PlayerPrefs.Save();
-                    OnProfileUpdated?.Invoke();
-                }
-
-                DualLeaderboardResponse wrapped = new DualLeaderboardResponse
-                {
-                    easy_entries = Array.Empty<LeaderboardEntry>(),
-                    hard_entries = legacy.entries,
-                    usedLegacyFallback = true
-                };
-
-                CachedLeaderboard = legacy;
-                CachedDualLeaderboard = wrapped;
-                OnLeaderboardUpdated?.Invoke(legacy);
-                OnDualLeaderboardUpdated?.Invoke(wrapped);
-                onComplete?.Invoke(true, wrapped);
-            }
-            else
-            {
-                onComplete?.Invoke(false, null);
-            }
-        }
+        // v2 ikili liderlik RPC'si başarısız olursa eski tekli tabloya düşüp Zor skoru bozma
+        onComplete?.Invoke(false, null);
     }
 
     private static UnityWebRequest CreateRpcRequest(string rpcName, string jsonBody)
