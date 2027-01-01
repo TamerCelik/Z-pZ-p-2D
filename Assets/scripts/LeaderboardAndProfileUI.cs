@@ -254,7 +254,8 @@ public class LeaderboardAndProfileUI : MonoBehaviour
         bool isSubPanelOpen =
             (cachedAyarlarPanelObj != null && cachedAyarlarPanelObj.activeInHierarchy) ||
             (cachedShopPanelObj != null && cachedShopPanelObj.activeInHierarchy) ||
-            (cachedLobbyModalObj != null && cachedLobbyModalObj.activeInHierarchy);
+            (cachedLobbyModalObj != null && cachedLobbyModalObj.activeInHierarchy) ||
+            DailyQuestsUI.IsModalOpen;
 
         bool shouldShowTopBar = !isSubPanelOpen;
         if (mainMenuTopBarObj.activeSelf != shouldShowTopBar)
