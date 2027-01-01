@@ -976,7 +976,7 @@ public class GameManager : MonoBehaviour
 
         int currentScoreInt = (int)score;
         string modeKey = IsEasyMode ? "HighScore_Easy" : "HighScore_Hard";
-        int modeHighScore = PlayerPrefs.GetInt(modeKey, IsEasyMode ? 0 : PlayerPrefs.GetInt("HighScore", 0));
+        int modeHighScore = PlayerPrefs.GetInt(modeKey, 0);
 
         if (currentScoreInt > modeHighScore)
         {
