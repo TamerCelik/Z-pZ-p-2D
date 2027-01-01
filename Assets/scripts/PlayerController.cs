@@ -70,6 +70,7 @@ public class PlayerController : MonoBehaviour
     private float mobileMoveInput = 0f;
     private bool mobileJumpRequested = false;
     private PlatformMovement standingPlatform;
+    private PlatformMovement lastQuestPlatform;
     private Collider2D playerCollider;
 
     public bool IsGrounded => yerdeMi;
@@ -476,6 +477,16 @@ public class PlayerController : MonoBehaviour
         yerdeMi = groundHit != null;
         standingPlatform = (yerdeMi && groundHit != null) ? groundHit.GetComponentInParent<PlatformMovement>() : null;
 
+        // Günlük görev: başlangıç platformu hariç her yeni platforma inildiğinde say
+        if (standingPlatform != null && standingPlatform != lastQuestPlatform)
+        {
+            if (lastQuestPlatform != null)
+            {
+                DailyQuestManager.Report(DailyQuestType.ClimbPlatforms, 1);
+            }
+            lastQuestPlatform = standingPlatform;
+        }
+
         if (rocketActive)
         {
             if (transform.parent != null) transform.SetParent(null);
@@ -584,6 +595,7 @@ public class PlayerController : MonoBehaviour
                 visualStretch = new Vector2(0.70f, 1.38f);
                 JumpDustEffect.SpawnSuperJumpBurst(feetPos);
                 GameAudioManager.PlaySuperJumpBoing();
+                DailyQuestManager.Report(DailyQuestType.SuperFeetJump, 1);
             }
             else
             {
